@@ -670,11 +670,12 @@ _after_nv = " ".join(fl_nv["sections"][2]["lines"])
 check("기간의 흐름 전: 최대 변동일 전 가격 흐름 + 그 기간의 근거(E1 공시·E6 보도)",
       "9거래일" in _before_nv and "+4.94%" in _before_nv and "E1" in _before_nv and "E6" in _before_nv,
       _before_nv[:200])
-check("기간의 흐름 전: 휴장일 보도(E6 1/25)의 다음 거래일이 최대 변동일임을 사실로 표기",
-      "휴장일 — 다음 거래일이 최대 변동일" in _before_nv, _before_nv[-160:])
-check("기간의 흐름 당일: 등락·갭·거래량 배수·시장/업종·상대분해·당일 자료",
+check("기간의 흐름 전: 휴장일 보도(E6 1/25)의 다음 거래일이 최대 변동일임을 links.note 에 보존",
+      next(x for x in fl_nv["links"] if x["id"] == "E6")["note"] == "휴장일 — 다음 거래일이 최대 변동일",
+      next(x for x in fl_nv["links"] if x["id"] == "E6"))
+check("기간의 흐름 당일: 등락·갭·거래량 배수·시장/업종·상대분해·당일 자료 컴팩트 ID",
       all(x in _on_nv for x in ("-16.97%", "-12.49%", "3.46배", "SOXX -7.84%",
-                                 "기업고유 -8.7pt", "51%", "E2", "E3")), _on_nv[:260])
+                                 "기업고유 -8.7pt", "51%", "[E2]~[E5]", "총 4건")), _on_nv[:260])
 check("기간의 흐름 후: 다음 거래일 반등(+8.93%)·구간 마지막 날·미회복 사실",
       "다음 거래일 2025-01-28" in _after_nv and "+8.93%" in _after_nv
       and "+9.64%" in _after_nv and "회복하지 못했" in _after_nv, _after_nv[:260])
@@ -701,12 +702,27 @@ check("기간의 흐름 타임라인: 거래일 수와 단계 구분",
       and sum(1 for r in fl_nv["timeline"] if r["phase"] == "on") == 1
       and next(r for r in fl_nv["timeline"] if r["date"] == "2025-01-27")["ret"] == -16.97,
       (len(fl_nv["timeline"]), nv.stats["n_days"]))
-check("기간의 흐름 본문 근거 줄은 [E1] ID 형식 · URL 없음(ko/ja)·타임라인 근거 텍스트에도 URL 없음",
+check("기간의 흐름 본문: 긴 자료 줄 없이 컴팩트 ID 요약+건수만 · 제목·발행처 없음 · URL 없음(ko/ja) · 타임라인 근거에도 URL 없음",
       all("http" not in l for s in (fl_nv["sections"] + fl_nv_ja["sections"]) for l in s["lines"])
       and all("http" not in " ".join(r["evidence"]) and "http" not in ", ".join(r["evidence_ids"])
               for r in fl_nv["timeline"])
-      and "- [E1] 2025-01-13" in _before_nv,
-      _before_nv[-200:])
+      and "이 기간에 수집된 자료: [E1], [E6](총 2건, 자세한 내용은 오른쪽 참고 URL · 근거 링크)" in fl_nv["sections"][0]["lines"]
+      and "この期間に収集された資料: [E1], [E6]（計2件、詳細は右の参照URL・根拠リンク）" in fl_nv_ja["sections"][0]["lines"]
+      and "당일 자료: [E2]~[E5](총 4건, 자세한 내용은 오른쪽 참고 URL · 근거 링크)" in fl_nv["sections"][1]["lines"]
+      and "この日の資料: [E2]〜[E5]（計4件、詳細は右の参照URL・根拠リンク）" in fl_nv_ja["sections"][1]["lines"]
+      and not any(l.startswith("- [") for s in fl_nv["sections"] + fl_nv_ja["sections"] for l in s["lines"])
+      and not any(x in " ".join(l for s in fl_nv["sections"] for l in s["lines"])
+                  for x in ("SEC EDGAR", "The 'AI Diffusion'", "Tech stocks tank", "How Chinese AI Startup"))
+      and len(fl_nv["sections"][0]["lines"]) <= 3 and len(fl_nv["sections"][1]["lines"]) <= 4,
+      (len(fl_nv["sections"][0]["lines"]), _before_nv[-200:]))
+_ids16 = [{"id": x} for x in ("N17", "N16", "N11", "N12", "N13", "N10", "N7", "N8", "N9",
+                                "N3", "N4", "N5", "N6", "N2", "N1", "D2")]
+check("compact_evidence_ids: 16건 목록을 컴팩트 ID 범위로 — ja [N1]〜[N13], [N16]〜[N17], [D2] · ko ~ · 없는 번호는 범위에 안 넣음",
+      core.compact_evidence_ids(_ids16, "ja") == "[N1]〜[N13], [N16]〜[N17], [D2]"
+      and core.compact_evidence_ids(_ids16, "ko") == "[N1]~[N13], [N16]~[N17], [D2]"
+      and core.compact_evidence_ids([{"id": "E1"}, {"id": "E6"}], "ja") == "[E1], [E6]"
+      and core.compact_evidence_ids([{"id": "N14"}, {"id": "N16"}, {"id": "N17"}], "ja") == "[N14], [N16]〜[N17]",
+      (core.compact_evidence_ids(_ids16, "ja"), core.compact_evidence_ids([{"id": "N14"}, {"id": "N16"}, {"id": "N17"}], "ja")))
 check("기간의 흐름 links: 참조된 근거 목록(시간순·id/date/type/type_label/publisher/title/url 포함) — NVDA",
       [x["id"] for x in fl_nv["links"]] == ["E1", "E6", "E2", "E3", "E4", "E5"]
       and all({"id", "date", "type", "type_label", "publisher", "title", "url"} <= set(x)
@@ -730,6 +746,11 @@ check("앱 소스: 기간의 흐름·인과의 연결 포인트 표시 코드 �
 check("앱 소스: 기간의 흐름은 2컬럼(왼쪽 본문 + 오른쪽 참고 URL 블록)으로 표시",
       "flow_col, url_col = st.columns([1.8, 1.0], gap=\"medium\")" in app_src
       and 'flow.get("links")' in app_src and "flow_links_title" in app_src)
+check("앱 소스: 오른쪽 URL 블록은 고정 높이 스크롤 박스(height=380) · [ID] 날짜 · 유형 — 제목 링크 · URL 없으면 텍스트",
+      "st.container(height=380, border=True)" in app_src
+      and "f\"[{lk['id']}] {lk['date']} · {_type} — {lk['title']}\"" in app_src
+      and "f\"- [{_llabel}]({lk['url']})\"" in app_src
+      and "st.markdown(f\"- [{lk['id']}] {lk['date']} · {lk['title']}\")" in app_src)
 check("앱 소스: 케이스북 저장·탭 UI 제거(st.tabs·save_case 없음)",
       "st.tabs(" not in app_src and "save_case" not in app_src
       and "save_section" not in app_src and "tab_case" not in app_src)
@@ -767,17 +788,21 @@ if "--fast" not in sys.argv:
               any("다음 거래일 2025-01-28" in m.value and "+8.93%" in m.value for m in at.markdown)
               and any("최대 변동일 이후에는 수집된 공시·보도가 없습니다" in m.value for m in at.markdown),
               [m.value[:70] for m in at.markdown if "2025-01-28" in m.value][:2])
-        check("앱 기간의 흐름: 본문 근거 줄은 [E1] 형식·URL 없음",
-              any(m.value.startswith("- [E1] 2025-01-13") and "http" not in m.value
+        check("앱 기간의 흐름: 왼쪽 본문은 컴팩트 ID 요약만(긴 자료 줄·URL 없음)",
+              any(m.value == "이 기간에 수집된 자료: [E1], [E6](총 2건, 자세한 내용은 오른쪽 참고 URL · 근거 링크)"
                   for m in at.markdown)
-              and any(m.value.startswith("- [E2] 2025-01-27") and "http" not in m.value
-                      for m in at.markdown),
-              [m.value[:80] for m in at.markdown if m.value.startswith("- [E")][:3])
-        check("앱 기간의 흐름: 오른쪽 참고 URL 블록에 근거 링크(E6 외부 URL) 표시",
+              and any(m.value.startswith("당일 자료: [E2]~[E5](총 4건") for m in at.markdown)
+              and not any(m.value.startswith("- [E1] 2025-01-13") for m in at.markdown)
+              and not any("http" in m.value and ("기간에 수집된 자료" in m.value or "당일 자료" in m.value)
+                          for m in at.markdown),
+              [m.value[:110] for m in at.markdown if "수집된 자료" in m.value or "당일 자료" in m.value][:4])
+        check("앱 기간의 흐름: 오른쪽 참고 URL 블록에 [ID] 날짜 · 유형 — 제목 링크(E6 외부 URL) · URL 없는 E5는 텍스트",
               any("참고 URL" in m.value for m in at.markdown)
-              and any(m.value.startswith("- [E6 · 2025-01-25") and "https://www.wired.com" in m.value
+              and any(m.value.startswith("- [[E6] 2025-01-25 · 보도 — ") and "https://www.wired.com" in m.value
+                      for m in at.markdown)
+              and any(m.value.startswith("- [E5] 2025-01-27 · 당일 시장 내부") and "http" not in m.value
                       for m in at.markdown),
-              [m.value[:90] for m in at.markdown if m.value.startswith("- [E6")][:2])
+              [m.value[:110] for m in at.markdown if m.value.startswith("- [[E6") or m.value.startswith("- [E5")][:2])
         check("케이스북 저장 버튼이 화면에 없음",
               not any("케이스로 저장" in b.label for b in at.button)
               and not any("저장했습니다" in s.value for s in at.success),
@@ -832,13 +857,15 @@ if "--fast" not in sys.argv:
               and any("🔗 因果のつながり" in m.value for m in at_ja.markdown)
               and any("翌営業日 2025-01-28" in m.value for m in at_ja.markdown),
               [m.value[:60] for m in at_ja.markdown if "期間の流れ" in m.value or "🔗" in m.value][:3])
-        check("ja 기간の流れ: 본문 [E1] URL 없음 · 右「参照URL・根拠リンク」ブロックに E6 リンク",
-              any(m.value.startswith("- [E1] 2025-01-13") and "http" not in m.value
+        check("ja 기간の流れ: 왼쪽 본문 컴팩트 ID·URL 없음 · 右「参照URL・根拠リンク」に [E6] 링크",
+              any(m.value == "この期間に収集された資料: [E1], [E6]（計2件、詳細は右の参照URL・根拠リンク）"
                   for m in at_ja.markdown)
+              and any(m.value.startswith("この日の資料: [E2]〜[E5]（計4件") for m in at_ja.markdown)
+              and not any(m.value.startswith("- [E1] 2025-01-13") for m in at_ja.markdown)
               and any("参照URL・根拠リンク" in m.value for m in at_ja.markdown)
-              and any(m.value.startswith("- [E6 · 2025-01-25") and "https://www.wired.com" in m.value
+              and any(m.value.startswith("- [[E6] 2025-01-25 · 報道 — ") and "https://www.wired.com" in m.value
                       for m in at_ja.markdown),
-              [m.value[:90] for m in at_ja.markdown if m.value.startswith("- [E6")][:2])
+              [m.value[:110] for m in at_ja.markdown if m.value.startswith("- [[E6")][:2])
         at_ja.text_area(key="hypo_text").set_value("中国の競合の影響で下がった")
         at_ja.run()
         next(b for b in at_ja.button if b.label == "仮説を検証").click()

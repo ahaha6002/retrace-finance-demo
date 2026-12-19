@@ -1840,6 +1840,47 @@ def fact_cards(a: Analysis, limit: int = 5, lang: str = "ko") -> list[dict]:
     return out[:limit]
 
 
+def compact_evidence_ids(evs: list[dict], lang: str = "ko") -> str:
+    """근거 ID 목록을 컴팩트하게 묶는다 — 같은 접두사·연속 번호는 [N1]〜[N13] 범위로 표기.
+
+    예: N17,N16,N11..N13,N10,N7..N9,N3..N6,N2,N1,D2 → [N1]〜[N13], [N16]〜[N17], [D2]
+    (접두사 순서는 처음 등장한 순서를 유지하고, 없는 번호는 범위에 넣지 않는다.)
+    """
+    ids = [str(e.get("id") or "") for e in evs if e.get("id")]
+    if not ids:
+        return ""
+    order: list[str] = []
+    groups: dict[str, list[int]] = {}
+    others: list[str] = []
+    for i in ids:
+        m = re.fullmatch(r"([A-Za-z]+)(\d+)", i)
+        if not m:
+            others.append(i)
+            continue
+        pfx, num = m.group(1), int(m.group(2))
+        if pfx not in groups:
+            groups[pfx] = []
+            order.append(pfx)
+        groups[pfx].append(num)
+    sep = "〜" if lang == "ja" else "~"
+    parts: list[str] = []
+    for pfx in order:
+        nums = sorted(set(groups[pfx]))
+        start = prev = nums[0]
+        for n in nums[1:] + [None]:
+            if n is not None and n == prev + 1:
+                prev = n
+                continue
+            if prev > start:
+                parts.append(f"[{pfx}{start}]{sep}[{pfx}{prev}]")
+            else:
+                parts.append(f"[{pfx}{start}]")
+            if n is not None:
+                start = prev = n
+    parts.extend(f"[{x}]" for x in others)
+    return ", ".join(parts)
+
+
 # ================================================================ 기간 흐름 (차트 사실 × 근거 날짜)
 def period_flow(a: Analysis, lang: str = "ko") -> dict:
     """기간 전체의 흐름(최대 변동일 전 → 당일 → 이후)을 차트 사실과 수집 근거의 날짜로만 엮는다.
@@ -1847,8 +1888,9 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
     - 가격·거래량·갭·상대분해는 로컬 계산값(analysis)만 사용한다(추측 없음).
     - 근거가 없는 날의 움직임은 '기록된 공시/보도 없음'이라고 정직하게 쓰고, 인과는 단정하지 않는다.
     - 반환값의 sections[].lines 와 timeline 은 그대로 화면에 그릴 수 있는 문장·행으로 만든다(ko/ja).
-      본문 줄에는 URL 을 넣지 않고 근거 ID([E1])만 표기한다. 참조한 근거 링크 목록은
-      links(id·date·type·type_label·publisher·title·url·note)로 따로 돌려준다.
+      본문 줄에는 URL 을 넣지 않고, 근거는 긴 자료 줄을 나열하지 않고 컴팩트한 ID 요약
+      ([E1], [E6] / [N1]〜[N13] 등 + 건수)만 표기한다. 참조한 근거 링크 목록은
+      links(id·date·type·type_label·publisher·title·url·note)로 따로 돌려준다(오른쪽 URL 블록용).
     """
     ja = lang == "ja"
     df = a.prices
@@ -1906,7 +1948,7 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         return (f"最大変動日の {n}営業日後" if ja else f"최대 변동일 {n}거래일 후")
 
     def ev_line(e: dict, note: str = "") -> str:
-        """본문용 근거 줄 — URL 없이 근거 ID 와 제목만 남긴다(링크는 links/오른쪽 블록으로)."""
+        """타임라인(보조 표)용 근거 줄 — URL 없이 근거 ID 와 제목만 남긴다."""
         tl = type_label(e["type"], lang)
         pub = ev_field(e, "publisher", lang)
         title = ev_field(e, "title", lang)
@@ -1914,6 +1956,13 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         if note:
             txt += (f"（{note}）" if ja else f" ({note})")
         return f"- {txt}"
+
+    def ev_summary_line(evs: list[dict], head: str) -> str:
+        """본문용 자료 요약 — 긴 자료 줄을 나열하지 않고 컴팩트한 ID 열 + 건수만 남긴다."""
+        ids_txt = compact_evidence_ids(evs, lang)
+        if ja:
+            return f"{head} {ids_txt}（計{len(evs)}件、詳細は右の参照URL・根拠リンク）"
+        return f"{head} {ids_txt}(총 {len(evs)}건, 자세한 내용은 오른쪽 참고 URL · 근거 링크)"
 
     def day_desc(row: dict) -> str:
         extras = []
@@ -1980,8 +2029,7 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         before_lines.append("最大変動日が期間の最初の営業日なので、それ以前の動きはこの期間にありません。" if ja
                             else "최대 변동일이 구간의 첫 거래일이라 그 이전 움직임은 이 구간에 없습니다.")
     if before_ev:
-        before_lines.append("この期間に収集された資料:" if ja else "이 기간에 수집된 자료:")
-        before_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in before_ev)
+        before_lines.append(ev_summary_line(before_ev, "この期間に収集された資料:" if ja else "이 기간에 수집된 자료:"))
     else:
         before_lines.append("この期間には収集された開示・報道がありません（チャート上の価格・出来高の事実のみ）。" if ja
                             else "이 기간에는 수집된 공시·보도가 없습니다(차트상 가격·거래량 사실만).")
@@ -2027,8 +2075,7 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
                 f"기업고유 {d['specific']:+.1f}pt({sh.get('specific', 0) * 100:.0f}%) — 가장 큰 몫은 {top_label}.")
     on_ev = sorted(ev_by_date.get(big_day, []), key=lambda e: e.get("id", ""))
     if on_ev:
-        on_lines.append("この日の資料:" if ja else "당일 자료:")
-        on_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in on_ev)
+        on_lines.append(ev_summary_line(on_ev, "この日の資料:" if ja else "당일 자료:"))
     else:
         on_lines.append("最大変動日当日に収集された開示・報道はありません（チャート上の価格・出来高と相対分解の計算値のみ）。" if ja
                         else "최대 변동일 당일에 수집된 공시·보도가 없습니다(차트상 가격·거래량과 상대분해 계산값만).")
@@ -2097,8 +2144,7 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         after_lines.append("最大変動日が期間の最後の営業日なので、その後の動きはこの期間にありません。" if ja
                            else "최대 변동일이 구간의 마지막 거래일이라 이후 움직임은 이 구간에 없습니다.")
     if after_ev:
-        after_lines.append("この期間に収集された資料:" if ja else "이 기간에 수집된 자료:")
-        after_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in after_ev)
+        after_lines.append(ev_summary_line(after_ev, "この期間に収集された資料:" if ja else "이 기간에 수집된 자료:"))
     else:
         after_lines.append("最大変動日以降は収集された開示・報道がありません（チャート上の価格・出来高の事実のみ）。" if ja
                            else "최대 변동일 이후에는 수집된 공시·보도가 없습니다(차트상 가격·거래량 사실만).")

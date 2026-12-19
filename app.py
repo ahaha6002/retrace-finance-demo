@@ -843,20 +843,21 @@ if flow.get("sections"):
                 for line in sec["lines"]:
                     st.markdown(line)
     with url_col:
-        with st.container(border=True):
+        # 오른쪽은 고정 높이 스크롤 박스로 "URL 을 바-っと" 훑어볼 수 있게 한다.
+        with st.container(height=380, border=True):
             st.markdown(tr(lang, "flow_links_title"))
             st.caption(tr(lang, "flow_links_caption"))
             _links = flow.get("links") or []
             if not _links:
                 st.caption(tr(lang, "flow_links_empty"))
             for lk in _links:
-                # 오른쪽 블록은 링크 목록만 컴팩트하게: ID · 날짜 · 유형 — 제목 (발행처·시점 메모는 본문 줄에 있음)
-                _llabel = (f"{lk['id']} · {lk['date']} · {lk.get('type_label') or lk.get('type', '')}"
-                           + f" — {lk['title']}")
+                # 오른쪽 블록: [ID] 날짜 · 유형 — 제목 (URL 있으면 클릭 링크, 없으면 텍스트)
+                _type = lk.get("type_label") or lk.get("type") or ""
                 if (lk.get("url") or "").startswith("http"):
+                    _llabel = f"[{lk['id']}] {lk['date']} · {_type} — {lk['title']}"
                     st.markdown(f"- [{_llabel}]({lk['url']})")
                 else:
-                    st.markdown(f"- {_llabel}")
+                    st.markdown(f"- [{lk['id']}] {lk['date']} · {lk['title']}")
     if flow.get("timeline"):
         with st.expander(tr(lang, "flow_timeline"), expanded=False):
             phase_key = {"before": "phase_before", "on": "phase_on", "after": "phase_after"}
