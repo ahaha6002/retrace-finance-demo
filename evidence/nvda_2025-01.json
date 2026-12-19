@@ -1,0 +1,185 @@
+{
+  "case_id": "NVDA_2025-01",
+  "ticker": "NVDA",
+  "company": "NVIDIA Corp.",
+  "benchmark": "^IXIC",
+  "sector_proxy": "SOXX",
+  "window": [
+    "2025-01-13",
+    "2025-02-07"
+  ],
+  "focus_day": "2025-01-27",
+  "focus_label": "AI·반도체 동반 급락 (엔비디아 -16.97%)",
+  "evidence": [
+    {
+      "id": "E1",
+      "date": "2025-01-13",
+      "type": "disclosure",
+      "publisher": "SEC EDGAR / NVIDIA Form 8-K (Item 8.01)",
+      "title": "The 'AI Diffusion' Rule — 미국 정부의 AI 확산 규제(IFR) 제출 공시",
+      "snippet": "On January 13, 2025, the U.S. Government announced that it submitted the Interim Final Rule, 'Export Control Framework for Artificial Intelligence Diffusion' ... published in the Federal Register on January 15, 2025 at 90 Fed. Reg. 4544. After a 120-day delayed compliance period, the IFR will ... impose a worldwide licensing requirement on all products classified under Export Control Classification Numbers ...",
+      "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000007/nvda-20250113.htm",
+      "tier_hint": "low",
+      "title_ja": "The 'AI Diffusion' Rule — 米国政府のAI拡散規制（IFR）提出の開示"
+    },
+    {
+      "id": "E2",
+      "date": "2025-01-27",
+      "type": "news",
+      "publisher": "AP News (Stan Choe)",
+      "title": "Tech stocks tank as a Chinese competitor threatens to upend the AI frenzy; Nvidia sinks nearly 17%",
+      "snippet": "A frenzy over an artificial intelligence chatbot made by Chinese tech startup DeepSeek upended stock markets Monday ... Wall Street's superstars tumbled Monday as a competitor from China threatens to upend the AI frenzy they've been feasting on. The S&P 500 dropped 1.5% ...",
+      "url": "https://apnews.com/article/stocks-markets-tariffs-trump-rates-52c54e361616509280bd2775674b6b4b",
+      "tier_hint": "high"
+    },
+    {
+      "id": "E3",
+      "date": "2025-01-27",
+      "type": "news",
+      "publisher": "CNBC",
+      "title": "S&P 500 slides, Nasdaq drops 3% in sharp AI stock sell-off spurred by China's DeepSeek",
+      "snippet": "The Nasdaq Composite lost 3.07%, falling to 19,341.83, and the S&P 500 slid 1.46% to 6,012.28. The Dow Jones Industrial Average added 289.33 points, or 0.65% ... AI darling Nvidia dropped nearly 17%, Broadcom lost 17.4%, and AMD shed 6.4% ... Last week, DeepSeek released R1, an open-source reasoning model ... DeepSeek said the initial version of its large language model, launched in late December, cost less than $6 million to design.",
+      "url": "https://www.cnbc.com/2025/01/26/stock-market-news-for-jan-26-2025.html",
+      "tier_hint": "high"
+    },
+    {
+      "id": "E4",
+      "date": "2025-01-27",
+      "type": "news",
+      "publisher": "AP News",
+      "title": "How major US stock indexes fared Monday, 1/27/2025",
+      "snippet": "Wall Street's superstars are tumbling as a competitor from China threatens to upend the AI frenzy they've been feasting on.",
+      "url": "https://apnews.com/article/wall-street-stocks-dow-nasdaq-5d20431d9fc3ac27d054709cf4d2d1a0",
+      "tier_hint": "low"
+    },
+    {
+      "id": "E6",
+      "date": "2025-01-25",
+      "type": "news",
+      "publisher": "WIRED (GDELT 검색 결과)",
+      "title": "How Chinese AI Startup DeepSeek Made a Model that Rivals OpenAI",
+      "snippet": "경쟁 모델의 등장을 다룬 1/25 기사. 쇼크 당일(1/27)보다 이틀 앞서 이미 'OpenAI에 맞설 모델'이라는 프레임이 보도되고 있었다.",
+      "url": "https://www.wired.com/story/deepseek-china-model-ai/",
+      "tier_hint": "mid",
+      "publisher_ja": "WIRED（GDELT 検索結果）",
+      "snippet_ja": "競合モデルの登場を扱った 1/25 の記事。ショック当日（1/27）より二日前に、すでに「OpenAI に対抗するモデル」という枠組みで報じられていた。"
+    },
+    {
+      "id": "E5",
+      "date": "2025-01-27",
+      "type": "market",
+      "publisher": "Yahoo Finance (일별 종가, 야후 파이낸스 경유)",
+      "title": "당일 시장 내부: NVDA -16.97% / 반도체 ETF(SOXX) -7.84% / 나스닥 -3.07% / S&P500 -1.46% / 다우 +0.65%",
+      "snippet": "종목 -16.97%, 업종 프록시 -7.84%, 지수 -3.07%로 같은 방향이지만 낙폭은 2.2배(업종 대비)·5.5배(지수 대비). 다우는 같은 날 플러스로 마감해 '시장 전체 위험회피'만으로는 설명되지 않는다. 거래량 8억1,883만주 = 20일 평균의 3.46배.",
+      "url": "",
+      "tier_hint": "mid",
+      "publisher_ja": "Yahoo Finance（日次終値、Yahoo Finance 経由）",
+      "title_ja": "当日の市場内部: NVDA -16.97% / 半導体ETF(SOXX) -7.84% / ナスダック -3.07% / S&P500 -1.46% / ダウ +0.65%",
+      "snippet_ja": "銘柄 -16.97%、業種プロキシ -7.84%、指数 -3.07% と同じ方向だが、下落幅は 2.2倍（業種比）・5.5倍（指数比）。ダウは同じ日にプラスで引け、「市場全体のリスクオフ」だけでは説明できない。出来高 8億1,883万株 = 20日平均の 3.46倍。"
+    }
+  ],
+  "negative_finding": {
+    "claim": "이 구간(2025-01-13〜2025-02-07)에 엔비디아의 실적·가이던스·제품 관련 공시(8-K Item 2.02 등)는 0건. 직전 실적 공시는 2024-11-20, 다음 실적 공시는 2025-02-26 (모두 구간 밖).",
+    "method": "SEC EDGAR submissions API(CIK 0001045810)의 filingDate·form·items를 구간으로 필터",
+    "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810&type=8-K&dateb=&owner=include&count=40"
+  },
+  "answer_cached": {
+    "high": [
+      {
+        "claim": "중국 DeepSeek이 저비용 추론 모델 R1을 공개한 것이 직접적인 방아쇠. 'AI 설비투자가 수십억 달러 규모로 계속되어야 하는가'라는 의문이 엔비디아 매출의 지속성 우려로 직결됐다.",
+        "evidence_ids": [
+          "E6",
+          "E2",
+          "E3"
+        ],
+        "caveat": "근거 유형은 '보도'이며 공시가 아니다. 회사 스스로 원인을 밝힌 문서는 이 구간에 없다.",
+        "confidence": 0.7
+      }
+    ],
+    "mid": [
+      {
+        "claim": "반도체 업종 전체가 같은 날 함께 무너졌다(SOXX -7.84%, 브로드컴 -17.4%, AMD -6.4%). 엔비디아의 낙폭은 업종의 약 2.2배로, 업종 동조만으로는 16.97%를 설명할 수 없다.",
+        "evidence_ids": [
+          "E3",
+          "E5"
+        ],
+        "caveat": null,
+        "confidence": 0.8
+      }
+    ],
+    "low": [
+      {
+        "claim": "1월 13일 미 정부의 'AI Diffusion' 수출규제(IFR)가 관보에 실렸다. 대중 수출 규제 강화는 중기 매출 리스크이지만, 2주 전 공시라 1/27 당일의 급락 방아쇠로 보기는 어렵다.",
+        "evidence_ids": [
+          "E1"
+        ],
+        "caveat": "공시(1차 자료)이지만 시점이 14일 앞서므로 '당일 원인'으로 단정하지 않는다.",
+        "confidence": 0.5
+      },
+      {
+        "claim": "시장 전체 위험회피는 부분적이다. 나스닥 -3.07%·S&P -1.46%인데 다우는 +0.65%로 갈렸다. '시장이 모두 팔았다'는 설명은 절반만 맞다.",
+        "evidence_ids": [
+          "E3",
+          "E4",
+          "E5"
+        ],
+        "caveat": null,
+        "confidence": 0.6
+      }
+    ],
+    "unverified_hypotheses": [
+      "1/27 급락 뒤 1/28 +8.93% 반등은 과매도 되돌림이었을 가능성이 있다(검증된 출처 없음).",
+      "기관의 프로그램 매도·옵션 헤지가 낙폭을 확대했을 수 있다(이 구간 보유 데이터 없음)."
+    ]
+  },
+  "focus_label_ja": "AI・半導体の連動急落（NVIDIA -16.97%）",
+  "answer_cached_ja": {
+    "high": [
+      {
+        "claim": "中国のDeepSeekが低コスト推論モデル R1 を公開したことが直接の引き金。『AIへの設備投資は数十億ドル規模で続くのか』という疑問が、NVIDIAの売上持続性への懸念に直結した。",
+        "evidence_ids": [
+          "E6",
+          "E2",
+          "E3"
+        ],
+        "caveat": "根拠の種類は「報道」であり、開示ではない。会社自らが原因を説明した文書はこの期間にない。",
+        "confidence": 0.7
+      }
+    ],
+    "mid": [
+      {
+        "claim": "半導体業種全体が同じ日に一緒に崩れた（SOXX -7.84%、ブロードコム -17.4%、AMD -6.4%）。NVIDIAの下落率は業種の約2.2倍で、業種連動だけでは 16.97% を説明できない。",
+        "evidence_ids": [
+          "E3",
+          "E5"
+        ],
+        "caveat": null,
+        "confidence": 0.8
+      }
+    ],
+    "low": [
+      {
+        "claim": "1月13日に米政府の『AI Diffusion』輸出規制（IFR）が官報に掲載された。対中輸出規制の強化は中期的な売上リスクだが、2週間前の開示なので1月27日当日の急落の引き金とは見にくい。",
+        "evidence_ids": [
+          "E1"
+        ],
+        "caveat": "開示（一次資料）だが時点が14日前なので『当日の原因』とは断定しない。",
+        "confidence": 0.5
+      },
+      {
+        "claim": "市場全体のリスクオフは部分的だ。ナスダック -3.07%、S&P -1.46% に対してダウは +0.65% と割れており、『市場がみんな売った』という説明は半分しか合っていない。",
+        "evidence_ids": [
+          "E3",
+          "E4",
+          "E5"
+        ],
+        "caveat": null,
+        "confidence": 0.6
+      }
+    ],
+    "unverified_hypotheses": [
+      "1月27日の急落のあと1月28日に +8.93% 反発したのは、売られ過ぎの反動だった可能性がある（検証された出典なし）。",
+      "機関投資家のプログラム売りやオプションヘッジが下げ幅を広げた可能性がある（この期間の保有データなし）。"
+    ]
+  }
+}

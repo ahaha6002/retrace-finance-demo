@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 環境・秘密情報
+.env
+.env.*
+.venv/
+venv/
+
+# OS / エディタ
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# LLM 一時キャッシュ（デモの事前生成回答には不要）
+cache/llm/
+
+# 注: デモ動作に必要な以下は除外しない
+#   cache/（価格・EDGAR キャッシュ）, evidence/, casebook.sqlite3

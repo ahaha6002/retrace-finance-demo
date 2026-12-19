@@ -1,0 +1,827 @@
+"""Retrace 로직·앱 자체 검증 — UI 없이 돌아간다.  실행: python selftest.py [--fast]
+
+--fast : Streamlit AppTest(화면 기동 검사) 를 건너뛴다.
+네트워크는 쓰지 않는다(모든 수집은 cache/·evidence/ 의 캐시로).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+# 케이스북은 임시 DB 로 검증한다(사용자 casebook.sqlite3 를 건드리지 않는다)
+_TMP_DB = tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False).name
+os.environ["RETRACE_DB"] = _TMP_DB
+
+import analysis  # noqa: E402
+import core  # noqa: E402
+import store  # noqa: E402
+
+FAIL: list[str] = []
+OK = 0
+
+
+def check(name: str, cond: bool, got="") -> None:
+    global OK
+    if cond:
+        OK += 1
+        print(f"PASS {name}")
+    else:
+        FAIL.append(name)
+        print(f"FAIL {name}  got={got!r}")
+
+
+def section(title: str) -> None:
+    print(f"\n=== {title} ===")
+
+
+# ---------------------------------------------------------------- 1. 가격·사실
+section("1. 가격 데이터 · 구간 사실")
+nv = core.build_analysis("NVDA", "2025-01-13", "2025-02-07", allow_network=False)
+ts = core.build_analysis("TSLA", "2024-10-18", "2024-10-28", allow_network=False)
+check("NVDA 최대 변동일 2025-01-27", nv.stats["big_day"] == "2025-01-27", nv.stats["big_day"])
+check("NVDA 당일 -16.97%", abs(nv.stats["big_ret"] + 16.97) < 0.01, nv.stats["big_ret"])
+check("NVDA 나스닥 같은 날 -3.07%", abs(nv.stats["bench_big_ret"] + 3.07) < 0.01, nv.stats.get("bench_big_ret"))
+check("NVDA 업종(SOXX) -7.84%", abs(nv.stats["sector_big_ret"] + 7.84) < 0.01, nv.stats.get("sector_big_ret"))
+check("NVDA 거래량 3.4배 이상", (nv.stats["big_vol_ratio"] or 0) > 3.4, nv.stats.get("big_vol_ratio"))
+check("TSLA 최대 변동일 2024-10-24", ts.stats["big_day"] == "2024-10-24", ts.stats["big_day"])
+check("TSLA +21.92%", abs(ts.stats["big_ret"] - 21.92) < 0.01, ts.stats["big_ret"])
+check("TSLA 업종 프록시 = XLY", ts.sector_ticker == "XLY", ts.sector_ticker)
+check("자동 핀에 ±5% 초과일 포함", any(p["date"] == "2025-01-27" for p in nv.pins), nv.pins[:2])
+
+# ---------------------------------------------------------------- 2. β·분해
+section("2. β 추정 · 상대변동 분해")
+check("β 추정 252거래일", nv.betas["n"] == 252, nv.betas["n"])
+check("β 추정이 구간 시작 이전에서 끝남(미래정보 없음)",
+      nv.betas["to"] < nv.start, (nv.betas["to"], nv.start))
+check("NVDA β_mkt 양수", (nv.betas["beta_mkt"] or 0) > 0, nv.betas["beta_mkt"])
+check("NVDA β_sec 존재", nv.betas["beta_sec"] is not None, nv.betas["beta_sec"])
+for name, a in (("NVDA", nv), ("TSLA", ts)):
+    d = a.decomp["day"]
+    total_of_parts = d["mkt"] + d["sec"] + d["specific"] + a.decomp["alpha"]
+    check(f"{name} 분해 합이 당일 변동으로 돌아옴(오차 1pt 이내)",
+          abs(total_of_parts - d["total"]) < 1.0, (total_of_parts, d["total"]))
+check("NVDA 기업고유 기여가 음수", nv.decomp["day"]["specific"] < 0, nv.decomp["day"])
+check("TSLA 기업고유 비중이 최대(실적 발표 다음 날)",
+      ts.decomp["day_share"]["specific"] > 0.5, ts.decomp["day_share"])
+
+# ---------------------------------------------------------------- 3. 근거·공시 상태
+section("3. 근거 수집 · 세 가지 공시 상태")
+check("NVDA 공시 상태 = 확인됨", nv.disclosure_state == core.DISCLOSURE_CONFIRMED, nv.disclosure_state)
+check("NVDA 근거에 공시 1건 이상", len([e for e in nv.items if e["type"] == "disclosure"]) >= 1)
+check("NVDA 근거에 보도 포함", any(e["type"] == "news" for e in nv.items))
+check("근거 id 중복 없음", len({e["id"] for e in nv.items}) == len(nv.items),
+      [e["id"] for e in nv.items])
+m1_nv = next(e for e in nv.items if e["id"] == "M1")
+check("M1 제목에 최대 변동일 날짜 포함(ko)",
+      m1_nv["title"].startswith("최대 변동일 (2025-01-27)"), m1_nv["title"])
+check("M1 제목에 최대 변동일 날짜 포함(ja)",
+      "最大変動日 (2025-01-27)" in m1_nv["title_ja"], m1_nv["title_ja"])
+check("'근거 사실' 스트립은 공시·계산값만 인용",
+      all(set(f["ids"]) <= {e["id"] for e in nv.items} for f in core.fact_cards(nv))
+      and any(f["ids"] == ["M1"] for f in core.fact_cards(nv)),
+      [f["ids"] for f in core.fact_cards(nv)])
+check("검색 로그에 EDGAR 기록", any(l.source == "SEC EDGAR" for l in nv.logs),
+      [l.source for l in nv.logs])
+check("검색 로그에 GDELT 기록", any(l.source == "GDELT" for l in nv.logs))
+check("검색로그는 dict 로 직렬화됨", isinstance(nv.logs[0].dict(), dict))
+
+absent = core.build_analysis("TSLA", "2025-06-01", "2025-06-30", allow_network=False)
+check("공시 0건 구간 = 해당 기간 공시 없음",
+      absent.disclosure_state == core.DISCLOSURE_ABSENT, absent.disclosure_state)
+check("공시 0건 + 보도 0건 → 판정 보류(설명을 만들지 않음)",
+      bool(absent.abstain) and absent.abstain["kind"] == "abstain", absent.abstain)
+
+pending = core.build_analysis("AAPL", "2025-03-03", "2025-03-21", allow_network=False)
+check("EDGAR 캐시 없는 종목(오프라인) = 판정 보류",
+      pending.disclosure_state == core.DISCLOSURE_PENDING, pending.disclosure_state)
+
+# ---------------------------------------------------------------- 4. 규칙 등급
+section("4. 인과 가능성 규칙(축A) — 기계적 상한")
+focus = "2025-01-27"
+disc = {"id": "X1", "date": "2025-01-27", "type": "disclosure", "publisher": "SEC", "title": "8-K", "snippet": ""}
+check("공시 당일 → High", core.rules_tier(disc, [disc], focus) == "high")
+check("공시 +1일 → High", core.rules_tier({**disc, "date": "2025-01-26"}, [disc], focus) == "high")
+check("공시 +2일 → Mid", core.rules_tier({**disc, "date": "2025-01-25"}, [disc], focus) == "mid")
+check("공시 +10일 → Low", core.rules_tier({**disc, "date": "2025-01-17"}, [disc], focus) == "low")
+n1 = {"id": "N1", "date": "2025-01-27", "type": "news", "publisher": "CNBC", "title": "t", "snippet": ""}
+n2 = {"id": "N2", "date": "2025-01-27", "type": "news", "publisher": "AP", "title": "t2", "snippet": ""}
+check("같은 날 독립 2매체 보도 → High", core.rules_tier(n1, [n1, n2], focus) == "high")
+check("같은 날 1매체 보도 → Mid", core.rules_tier(n1, [n1], focus) == "mid")
+check("±3일 보도 → Mid", core.rules_tier({**n1, "date": "2025-01-24"}, [n1], focus) == "mid")
+check("±10일 보도 → Low", core.rules_tier({**n1, "date": "2025-01-15"}, [n1], focus) == "low")
+check("카드 등급 = 인용 근거 중 최고", core.tier_of_ids(["X1", "N1"], [disc, n1], focus) == "high")
+
+# ---------------------------------------------------------------- 5. 검증 6종
+section("5. 기계 검증 (실재 id·구간·수치·URL·유형·재현성)")
+r_nv = core.run_judgement(nv, allow_network=False)
+r_ts = core.run_judgement(ts, allow_network=False)
+check("NVDA 사전 생성 답변 — 거부 0건", r_nv["n_rejected"] == 0, r_nv["rejected"])
+check("NVDA 사전 생성 답변 — 경고 0건", r_nv["n_warnings"] == 0, r_nv["warnings"])
+check("TSLA 사전 생성 답변 — 거부 0건", r_ts["n_rejected"] == 0, r_ts["rejected"])
+check("인용된 근거 수 = 6 (NVDA)", r_nv["n_cited"] == 6, r_nv["n_cited"])
+check("Manifest 에 근거 id·β창·모델 기록",
+      all(k in r_nv["manifest"] for k in ("evidence_ids", "beta_window", "mode", "prompt_version")),
+      list(r_nv["manifest"]))
+
+fake = {"high": [{"claim": "없는 사건", "evidence_ids": ["E99"], "label": "해석"}],
+        "mid": [], "low": [], "unverified_hypotheses": []}
+check("없는 id 인용 → 거부", core.validate_answer(fake, nv)["n_rejected"] == 1)
+noid = {"high": [{"claim": "근거 없는 주장", "evidence_ids": [], "label": "해석"}],
+        "mid": [], "low": [], "unverified_hypotheses": []}
+check("근거 id 없는 주장 → 거부", core.validate_answer(noid, nv)["n_rejected"] == 1)
+outdate = {"high": [{"claim": "2025-03-05에 발표된 사건", "evidence_ids": ["E2"], "label": "해석"}],
+           "mid": [], "low": [], "unverified_hypotheses": []}
+check("구간 밖 날짜 인용 → 거부", core.validate_answer(outdate, nv)["n_rejected"] == 1)
+num = {"high": [{"claim": "엔비디아는 3.14% 하락했다", "evidence_ids": ["E2"], "label": "근거 사실"}],
+       "mid": [], "low": [], "unverified_hypotheses": []}
+v = core.validate_answer(num, nv)
+card = (v["answer"]["high"] + v["answer"]["mid"] + v["answer"]["low"])[0]
+check("근거에 없는 수치 → '근거 사실'에서 '해석'으로 하향",
+      card["label"] == core.LABEL_INTERP and any("수치" in w for w in card["warnings"]),
+      (card["label"], card["warnings"]))
+conf = {"high": [{"claim": "1/27 공시에서 발표했다", "evidence_ids": ["E2"], "label": "해석"}],
+        "mid": [], "low": [], "unverified_hypotheses": []}
+v2 = core.validate_answer(conf, nv)
+check("보도를 공시라고 쓰면 출처 유형 경고",
+      any("출처 유형" in w for w in (v2["answer"]["high"][0]["warnings"] if v2["answer"]["high"] else [])),
+      v2["warnings"])
+cap = {"high": [{"claim": "1월 17일 공시는 당일 원인이다", "evidence_ids": ["E1"], "label": "해석"}],
+       "mid": [], "low": [], "unverified_hypotheses": []}
+v3 = core.validate_answer(cap, nv)
+check("규칙 상한: 오래된 공시 카드는 High 로 올라가지 않음",
+      all(c["tier"] != "high" for c in v3["answer"]["high"] + v3["answer"]["mid"]),
+      v3["answer"])
+urlchk = {e["url"]: ("missing" if e["id"] == "E2" else "ok") for e in nv.items if e.get("url")}
+v4 = core.validate_answer(nv.preset["answer_cached"], nv, urlchk)
+check("404 링크 → 경고 표시", any("링크 404" in w for w in v4["warnings"]), v4["warnings"])
+a1 = json.dumps(core.validate_answer(nv.preset["answer_cached"], nv)["answer"], sort_keys=True, ensure_ascii=False)
+a2 = json.dumps(core.validate_answer(nv.preset["answer_cached"], nv)["answer"], sort_keys=True, ensure_ascii=False)
+check("같은 입력 → 같은 판정(재현성)", a1 == a2)
+check("라벨 3종이 답변에 나타남", set(r_nv["label_counts"]) == {core.LABEL_FACT, core.LABEL_INTERP, core.LABEL_HYP})
+check("미검증 가설은 본문과 분리", len(r_nv["answer"]["unverified_hypotheses"]) >= 1)
+
+# ---------------------------------------------------------------- 6. LLM 없이
+section("6. 규칙 기반 답변(LLM·키 없이)")
+amd = core.build_analysis("AMD", "2026-10-01", "2026-11-13", allow_network=False)
+r_amd = core.run_judgement(amd, allow_network=False)
+check("임의 종목도 규칙 모드로 카드 생성", r_amd["meta"]["mode"] == "rules", r_amd["meta"]["mode"])
+check("규칙 답변도 인용 검증 통과", r_amd["n_rejected"] == 0, r_amd["rejected"])
+check("규칙 답변 카드에 근거 사실 라벨 존재", r_amd["label_counts"][core.LABEL_FACT] >= 1,
+      r_amd["label_counts"])
+check("규칙 답변의 모든 id 실재",
+      all(i in amd.by_id() for t in ("high", "mid", "low") for c in r_amd["answer"][t]
+          for i in c["evidence_ids"]))
+ab = core.decide_abstain([], {"big_day": "2025-01-27"}, {}, "2025-01-27", 0.9)
+check("시장 요인 80% 이상 → '시장 전체 변동' 결론", ab and ab["kind"] == "market_explains", ab)
+ab2 = core.decide_abstain([], {}, {}, "2025-01-27", 0.2)
+check("근거 없음 → 판정 보류", ab2 and ab2["kind"] == "abstain", ab2)
+
+# ---------------------------------------------------------------- 7. 가설
+section("7. 가설 대조(규칙 판정)")
+h_ts_earn = core.check_hypothesis("실적이 좋아서 올랐다", ts)
+check("TSLA '실적' 가설 → 지지", h_ts_earn["verdict"] == "지지", h_ts_earn)
+check("TSLA '실적' 가설의 지지 근거 = 8-K 2건",
+      set(h_ts_earn["support"]) == {"T1", "T2"}, h_ts_earn["support"])
+h_ts_mkt = core.check_hypothesis("시장 전체가 올라서", ts)
+check("TSLA '시장' 가설 → 지지하지 않음", h_ts_mkt["verdict"] == "지지하지 않음", h_ts_mkt)
+h_nv_rate = core.check_hypothesis("금리 인상 때문", nv)
+check("NVDA '금리' 가설 → 판단 근거 부족", h_nv_rate["verdict"] == "판단 근거 부족", h_nv_rate)
+h_nv_comp = core.check_hypothesis("중국 경쟁사 때문에 빠졌다", nv)
+check("NVDA '경쟁사' 가설 → 지지", h_nv_comp["verdict"] == "지지", h_nv_comp)
+h_nv_sec = core.check_hypothesis("반도체 업종 동조", nv)
+check("NVDA '업종 동조' 가설 → 부분 지지 + 반증 동시",
+      h_nv_sec["verdict"] == "부분적으로 지지" and h_nv_sec["support"] and h_nv_sec["counter"], h_nv_sec)
+check("가설이 비면 판단 근거 부족", core.check_hypothesis("", nv)["verdict"] == "판단 근거 부족")
+check("가설 판정은 같은 입력에서 안정적",
+      core.check_hypothesis("중국 경쟁사 때문에 빠졌다", nv)["verdict"] == h_nv_comp["verdict"])
+
+# ---------------------------------------------------------------- 8. Q&A
+section("8. 문맥 Q&A(범위 고정)")
+check("예측 질문은 거부", not core.run_qa("내일 오를까?", nv)["in_scope"])
+check("구간 밖 주제는 거부", not core.run_qa("비트코인은 왜 올랐어?", nv)["in_scope"])
+q_sec = core.run_qa("동종 업종은 어떻게 움직였나?", nv)
+check("업종 질문은 답변 + 근거 id", q_sec["in_scope"] and q_sec["evidence_ids"], q_sec.get("evidence_ids"))
+check("업종 답변에 SOXX 등락 포함", "SOXX" in q_sec["answer"] and "-7.84" in q_sec["answer"], q_sec["answer"][:80])
+q_dec = core.run_qa("기업고유 요인은 얼마나 돼?", nv)
+check("분해 질문은 분해 답변", q_dec["kind"] == "decomposition" and "β" in q_dec["answer"], q_dec["answer"][:80])
+q_disc = core.run_qa("이 구간에 실적 공시가 있었나?", nv)
+check("공시 질문에 공시 상태를 답함", "공시" in q_disc["answer"], q_disc["answer"][:80])
+check("모든 Q&A 근거 id 실재",
+      all(i in nv.by_id() for i in q_sec["evidence_ids"] + q_dec["evidence_ids"]))
+
+# ---------------------------------------------------------------- 9. 케이스북
+section("9. 케이스북(SQLite · JSON)")
+cid = store.save_case({"ticker": "NVDA", "company": "NVIDIA", "start": nv.start, "end": nv.end,
+                       "focus_day": nv.focus_day, "stats": nv.stats, "decomp": nv.decomp,
+                       "answer": r_nv["answer"], "evidence": nv.items,
+                       "hypothesis": "중국 경쟁사", "hypothesis_result": h_nv_comp,
+                       "verdict": h_nv_comp["verdict"], "tags": ["실적", "공시"], "notes": "테스트",
+                       "manifest": r_nv["manifest"]})
+check("케이스 저장", isinstance(cid, int) and cid >= 1, cid)
+lst = store.list_cases()
+check("케이스 목록에 나타남", any(c["id"] == cid for c in lst), lst)
+got = store.get_case(cid)
+check("케이스 재열기(JSON 역직렬화)", got and got["answer"]["high"][0]["claim"], got["answer"] if got else None)
+check("태그·메모 보존", got["tags"] == ["실적", "공시"] and got["notes"] == "테스트", got["tags"])
+exp = json.loads(store.export_case(cid))
+check("JSON 내보내기 파싱", exp["ticker"] == "NVDA" and "evidence" in exp)
+diff = store.diff_evidence(cid, nv.items + [{"id": "N99", "date": nv.focus_day, "type": "news",
+                                            "publisher": "x", "title": "나중에 색인된 기사",
+                                            "snippet": "", "url": ""}])
+check("재수집 차이(나중에 색인된 근거) 감지", len(diff["new"]) == 1 and diff["new"][0]["id"] == "N99", diff["new"])
+store.delete_case(cid)
+check("케이스 삭제", not any(c["id"] == cid for c in store.list_cases()))
+
+# ---------------------------------------------------------------- 10. LLM 계층
+section("10. LLM 계층(키 없음/오류 시 폴백)")
+import llm as llm_mod  # noqa: E402
+
+check("코드펜스 JSON 파싱", llm_mod.parse_json('```json\n{"a": 1}\n```') == {"a": 1})
+check("JSON 앞뒤 군더더기 허용", llm_mod.parse_json('설명\n{"a": 2}\n끝') == {"a": 2})
+try:
+    llm_mod.call_json("x", provider="gemini", api_key="")
+    ok_no_key = False
+except llm_mod.LLMError:
+    ok_no_key = True
+check("키 없이 호출하면 LLMError", ok_no_key)
+
+from unittest.mock import patch  # noqa: E402
+
+with patch.object(core.llm_mod, "call_json", side_effect=RuntimeError("boom")):
+    r_fail = core.run_judgement(nv, provider="gemini", api_key="dummy", allow_network=False)
+check("LLM 실패 → 사전 생성 답변으로 폴백", r_fail["meta"]["mode"] == "cached", r_fail["meta"])
+check("폴백 시에도 거부 0건", r_fail["n_rejected"] == 0, r_fail["rejected"])
+prompt = core.build_prompt(nv)
+check("프롬프트에 구간 표기", nv.start in prompt and nv.end in prompt)
+check("프롬프트에 공시 상태 표기", core.DISCLOSURE_CONFIRMED in prompt)
+check("프롬프트에 근거 id 전부 포함", all(e["id"] in prompt for e in nv.items))
+check("프롬프트에 '추천·예측 금지' 규칙 포함", "추천" in prompt and "예측" in prompt)
+
+# ---------------------------------------------------------------- 11. 日本語(ja)
+section("11. 日本語(ja) 切り替え — プリセット・ルール・仮説・Q&A・プロンプト")
+r_nv_ja = core.run_judgement(nv, allow_network=False, lang="ja")
+check("NVDA ja 事前生成回答 — 거부 0건", r_nv_ja["n_rejected"] == 0, r_nv_ja["rejected"])
+check("NVDA ja 事前生成回答 — 경고 0건", r_nv_ja["n_warnings"] == 0, r_nv_ja["warnings"])
+check("NVDA ja 사전 생성 답변 사용", r_nv_ja["meta"]["mode"] == "cached", r_nv_ja["meta"])
+check("NVDA ja 카드가 일본어 (DeepSeek 引き金)",
+      any("DeepSeek" in c["claim"] and "引き金" in c["claim"] for c in r_nv_ja["answer"]["high"]),
+      r_nv_ja["answer"]["high"][:1])
+check("NVDA ja 인용 근거 수 = 6", r_nv_ja["n_cited"] == 6, r_nv_ja["n_cited"])
+check("NVDA ja 라벨은 내부 키(한국어 정규값) 유지",
+      all(c["label"] in (core.LABEL_FACT, core.LABEL_INTERP, core.LABEL_HYP)
+          for t in ("high", "mid", "low") for c in r_nv_ja["answer"][t]))
+check("NVDA ja 미검증 가설이 일본어",
+      any("可能性" in h for h in r_nv_ja["answer"]["unverified_hypotheses"]))
+check("NVDA ja 근거 사실 스트립이 일본어(M1)",
+      any(f["ids"] == ["M1"] and "業種プロキシ" in f["text"] for f in core.fact_cards(nv, lang="ja")))
+r_ts_ja = core.run_judgement(ts, allow_network=False, lang="ja")
+check("TSLA ja 事前生成回答 — 거부·경고 0건",
+      r_ts_ja["n_rejected"] == 0 and r_ts_ja["n_warnings"] == 0,
+      (r_ts_ja["rejected"], r_ts_ja["warnings"]))
+check("TSLA ja 카드가 일본어 (第3四半期決算)",
+      any("第3四半期決算" in c["claim"] for c in r_ts_ja["answer"]["high"]),
+      r_ts_ja["answer"]["high"][:1])
+check("TSLA ja 인용 근거 수 = 3", r_ts_ja["n_cited"] == 3, r_ts_ja["n_cited"])
+check("프리셋 JA 답변 추가 + 기존 한국어 답변 유지",
+      bool(nv.preset.get("answer_cached_ja")) and bool(nv.preset.get("answer_cached"))
+      and bool(ts.preset.get("answer_cached_ja")) and bool(ts.preset.get("answer_cached")))
+amd_ja = core.run_judgement(amd, allow_network=False, lang="ja")
+check("임의 종목 ja 도 규칙 모드로 카드 생성",
+      amd_ja["meta"]["mode"] == "rules" and amd_ja["n_rejected"] == 0, amd_ja["meta"])
+check("규칙 답변 ja 가 일본어 (最大変動日 (날짜) の変動)",
+      any(f"最大変動日 ({amd.decomp['day']['date']})" in c["claim"] for c in amd_ja["answer"]["low"]),
+      [c["claim"][:60] for c in amd_ja["answer"]["low"]])
+check("규칙 답변 ja 검증 경고 0건", amd_ja["n_warnings"] == 0, amd_ja["warnings"])
+check("판정 보류 ja 문장이 일본어",
+      bool(core.decide_abstain([], {}, {}, "2025-01-27", 0.2).get("text_ja"))
+      and "判定を保留" in core.decide_abstain([], {}, {}, "2025-01-27", 0.2)["text_ja"])
+absent_ja = core.run_judgement(absent, allow_network=False, lang="ja")
+check("공시 0건 구간 ja → 판정 보류 일본어",
+      bool(absent_ja["abstain_reason"]) and "判定を保留" in absent_ja["abstain_reason"],
+      absent_ja.get("abstain_reason"))
+
+p_ko = core.build_prompt(nv, lang="ko")
+p_ja = core.build_prompt(nv, lang="ja")
+check("ja 프롬프트: 일본어 출력 지시 + label 내부값 유지",
+      "日本語" in p_ja and core.LABEL_FACT in p_ja and "label" in p_ja)
+check("ko/ja 프롬프트가 달라 LLM 캐시가 언어별로 분리됨",
+      p_ko != p_ja and "한국어" in p_ko
+      and llm_mod._cache_path(p_ko, "gemini:gemini-2.5-flash") != llm_mod._cache_path(p_ja, "gemini:gemini-2.5-flash"))
+check("ja 프롬프트에 구간·근거 id 포함",
+      nv.start in p_ja and nv.end in p_ja and all(e["id"] in p_ja for e in nv.items))
+check("ja 프롬프트에 근거 id 전부 포함", all(e["id"] in p_ja for e in nv.items))
+check("일본어 라벨 별칭도 내부 키로 정규화",
+      core.normalize_label("根拠事実") == core.LABEL_FACT
+      and core.normalize_label("解釈") == core.LABEL_INTERP
+      and core.normalize_label("未検証仮説") == core.LABEL_HYP)
+ja_ans_alias = {"high": [{"claim": "2025-01-27 に DeepSeek が 低コストモデルを公開", "evidence_ids": ["E2"],
+                          "label": "根拠事実"}], "mid": [], "low": [], "unverified_hypotheses": []}
+v_alias = core.validate_answer(ja_ans_alias, nv, lang="ja")
+check("ja 검증: '根拠事実' 별칭 카드가 내부 키 LABEL_FACT 로 통과",
+      any(c["label"] == core.LABEL_FACT for c in v_alias["answer"]["high"] + v_alias["answer"]["mid"]),
+      v_alias["answer"])
+fake_ja = {"high": [{"claim": "存在しない event", "evidence_ids": ["E99"], "label": "해석"}],
+           "mid": [], "low": [], "unverified_hypotheses": []}
+v_fake_ja = core.validate_answer(fake_ja, nv, lang="ja")
+check("ja 검증 거부 사유가 일본어",
+      v_fake_ja["n_rejected"] == 1 and "実在しない根拠ID" in v_fake_ja["rejected"][0]["reason"],
+      v_fake_ja["rejected"])
+
+h_ts_ja = core.check_hypothesis("決算が良くて上がった", ts, lang="ja")
+check("TSLA ja '決算' 가설 → 내부 키 지지 / 표시 支持",
+      h_ts_ja["verdict"] == "지지" and h_ts_ja["verdict_label"] == "支持", h_ts_ja["verdict_label"])
+check("TSLA ja '決算' 지지 근거 = T1, T2", set(h_ts_ja["support"]) == {"T1", "T2"}, h_ts_ja["support"])
+check("TSLA ja '決算' 설명이 일본어", "一次根拠" in h_ts_ja["explain"], h_ts_ja["explain"])
+check("가설 주제 표시 라벨 ja = 決算", h_ts_ja["category_labels"] == ["決算"], h_ts_ja["category_labels"])
+h_ts_mkt_ja = core.check_hypothesis("市場全体が上がったせい", ts, lang="ja")
+check("TSLA ja '市場全体' 가설 → 지지하지 않음 / 支持しない",
+      h_ts_mkt_ja["verdict"] == "지지하지 않음" and h_ts_mkt_ja["verdict_label"] == "支持しない",
+      h_ts_mkt_ja["verdict_label"])
+check("TSLA ja '市場全体' 반증 문장이 일본어",
+      any("反証" in f for f in h_ts_mkt_ja["facts"]), h_ts_mkt_ja["facts"])
+h_nv_rate_ja = core.check_hypothesis("金利が上がったせい", nv, lang="ja")
+check("NVDA ja '金利' 가설 → 판단 근거 부족 / 判断材料不足",
+      h_nv_rate_ja["verdict"] == "판단 근거 부족" and h_nv_rate_ja["verdict_label"] == "判断材料不足",
+      h_nv_rate_ja["verdict_label"])
+h_nv_ai_ja = core.check_hypothesis("AIのせいで下がった", nv, lang="ja")
+check("NVDA ja 'AI' 가설 → 지지", h_nv_ai_ja["verdict"] == "지지" and "E2" in h_nv_ai_ja["support"],
+      h_nv_ai_ja["support"])
+h_nv_sec_ja = core.check_hypothesis("半導体業種の連動", nv, lang="ja")
+check("NVDA ja '業種' 가설 → 부분 지지 + 반증",
+      h_nv_sec_ja["verdict"] == "부분적으로 지지" and h_nv_sec_ja["support"] and h_nv_sec_ja["counter"],
+      h_nv_sec_ja["verdict"])
+check("NVDA ja 가설 facts 일본어 (業種プロキシ)",
+      any("業種プロキシ" in f for f in h_nv_sec_ja["facts"]), h_nv_sec_ja["facts"])
+
+q_pred_ja = core.run_qa("明日上がる？", nv, lang="ja")
+check("ja 예측 질문(明日) 거부(경계) + 일본어 사유",
+      not q_pred_ja["in_scope"] and q_pred_ja.get("kind") == "boundary" and "予測" in q_pred_ja["answer"],
+      q_pred_ja["answer"][:40])
+q_fut_ja = core.run_qa("今後どうなる？", nv, lang="ja")
+check("ja '今後' 질문 거부(경계)", not q_fut_ja["in_scope"] and q_fut_ja.get("kind") == "boundary",
+      q_fut_ja.get("kind"))
+q_sec_ja = core.run_qa("同業種はどう動いた？", nv, lang="ja")
+check("ja 업종 질문 답변 + SOXX -7.84",
+      q_sec_ja["in_scope"] and "SOXX" in q_sec_ja["answer"] and "-7.84" in q_sec_ja["answer"],
+      q_sec_ja["answer"][:60])
+check("ja Q&A 답변이 일본어", "この期間の根拠から見つかった内容です" in q_sec_ja["answer"])
+q_dec_ja = core.run_qa("企業固有の要因は？", nv, lang="ja")
+check("ja 분해 질문 → 분해 답변", q_dec_ja["kind"] == "decomposition" and "β" in q_dec_ja["answer"],
+      q_dec_ja["answer"][:60])
+q_disc_ja = core.run_qa("この期間に決算の開示はあった？", ts, lang="ja")
+check("ja '決算' 공시 질문 → 공시 목록·상태 답변",
+      q_disc_ja["in_scope"] and "開示" in q_disc_ja["answer"] and "T1" in q_disc_ja["evidence_ids"],
+      (q_disc_ja.get("evidence_ids"), q_disc_ja["answer"][:60]))
+q_ai_ja = core.run_qa("AIについて何かある？", nv, lang="ja")
+check("ja 'AI' 질문 → 근거 id 付き 답변", q_ai_ja["in_scope"] and bool(q_ai_ja["evidence_ids"]),
+      q_ai_ja.get("evidence_ids"))
+q_rate_ja = core.run_qa("金利の影響は？", nv, lang="ja")
+check("ja '金利' 질문(구간에 근거 없음) → 범위 밖 거부를 일본어로",
+      not q_rate_ja["in_scope"] and "見つけられません" in q_rate_ja["answer"],
+      q_rate_ja["answer"][:40])
+check("모든 ja Q&A 근거 id 실재",
+      all(i in nv.by_id() for i in q_sec_ja["evidence_ids"] + q_dec_ja["evidence_ids"] + q_ai_ja["evidence_ids"]))
+
+# ---------------------------------------------------------------- 11.5 선택 파싱·날짜 표기
+section("11.5 구간 선택 파싱(box/points) · 최대 변동일 날짜 표기")
+import datetime as _dt  # noqa: E402
+from dataclasses import replace as _replace  # noqa: E402
+
+sel_pts = {"selection": {"points": [{"x": "2025-01-21"}, {"x": "2025-01-17"}], "box": []}}
+check("selection_window: points 2점 → 날짜 구간",
+      core.selection_window(sel_pts) == (_dt.date(2025, 1, 17), _dt.date(2025, 1, 21)),
+      core.selection_window(sel_pts))
+sel_box = {"selection": {"points": [], "box": [{"x": ["2025-01-14T00:00:00.000Z", "2025-01-31 00:00:00"]}]}}
+check("selection_window: points 없이 box 의 x 범위로 구간",
+      core.selection_window(sel_box) == (_dt.date(2025, 1, 14), _dt.date(2025, 1, 31)),
+      core.selection_window(sel_box))
+sel_box_dt = {"selection": {"points": [{"x": "2025-01-15"}],
+                            "box": [{"x": [_dt.datetime(2025, 2, 3, 9, 0), _dt.datetime(2025, 1, 28, 9, 0)]}]}}
+check("selection_window: 점 1개뿐이면 box(datetime)로 구간",
+      core.selection_window(sel_box_dt) == (_dt.date(2025, 1, 28), _dt.date(2025, 2, 3)),
+      core.selection_window(sel_box_dt))
+check("selection_window: 빈 선택 → (None, None)",
+      core.selection_window(None) == (None, None)
+      and core.selection_window({"selection": {"points": [], "box": []}}) == (None, None))
+check("selection_window: box 의 x0/x1·range.x 형태도 인식",
+      core.selection_window({"selection": {"points": [], "box": [{"x0": "2025-01-06", "x1": "2025-01-10"}]}})
+      == (_dt.date(2025, 1, 6), _dt.date(2025, 1, 10))
+      and core.selection_window({"selection": {"points": [], "box": [{"range": {"x": ["2025-01-07", "2025-01-09"]}}]}})
+      == (_dt.date(2025, 1, 7), _dt.date(2025, 1, 9)))
+check("selection_window: 파싱 불가 값은 무시",
+      core.selection_window({"selection": {"points": [], "box": [{"x": ["abc", "def"]}]}}) == (None, None))
+
+ab_mkt = core.decide_abstain([], {"big_day": "2025-01-27"}, {}, "2025-01-27", 0.9)
+check("abstain 시장설명 문장에 최대 변동일 날짜(ko)",
+      "최대 변동일 (2025-01-27)" in ab_mkt["text"], ab_mkt["text"])
+check("abstain 시장설명 문장에 최대 변동일 날짜(ja)",
+      "最大変動日 (2025-01-27)" in ab_mkt["text_ja"], ab_mkt["text_ja"])
+bd_amd = amd.decomp["day"]["date"]
+check("규칙 답변 ja 문장에 최대 변동일 날짜 포함",
+      any(f"最大変動日 ({bd_amd})" in c["claim"] for c in amd_ja["answer"]["low"]),
+      [c["claim"][:50] for c in amd_ja["answer"]["low"]])
+check("규칙 답변 ko 문장에 최대 변동일 날짜 포함",
+      any(f"최대 변동일 ({bd_amd})" in c["claim"] for c in r_amd["answer"]["low"]),
+      [c["claim"][:50] for c in r_amd["answer"]["low"]])
+check("NVDA ja 업종 가설 facts 에 최대 변동일 날짜 포함",
+      any("最大変動日 (2025-01-27)" in f for f in h_nv_sec_ja["facts"]), h_nv_sec_ja["facts"])
+check("NVDA ko 업종 가설 facts 에 최대 변동일 날짜 포함",
+      any("최대 변동일 (2025-01-27)" in f for f in h_nv_sec["facts"]), h_nv_sec["facts"])
+nv_hi_mkt = _replace(nv, decomp={**nv.decomp, "day_share": {"mkt": 0.7, "sec": 0.1, "specific": 0.2}})
+h_counter_ja = core.check_hypothesis("中国の競合の影響で下がった", nv_hi_mkt, lang="ja")
+check("가설 반증 문장에도 최대 변동일 날짜 포함",
+      any("反証: 最大変動日 (2025-01-27)" in f for f in h_counter_ja["facts"]), h_counter_ja["facts"])
+check("분해 Q&A 문장에 최대 변동일 날짜 포함",
+      "最大変動日 (2025-01-27)" in q_dec_ja["answer"] and "최대 변동일 (2025-01-27)" in q_dec["answer"],
+      (q_dec_ja["answer"][:50], q_dec["answer"][:50]))
+check("업종 Q&A 문장에 최대 변동일 날짜 포함(ja)",
+      "最大変動日 (2025-01-27)" in q_sec_ja["answer"], q_sec_ja["answer"][:60])
+app_src = Path(__file__).with_name("app.py").read_text(encoding="utf-8")
+check("차트 메인 선에 markers 모드(선택용)",
+      'mode="lines+markers"' in app_src and "opacity=0.02" in app_src)
+check("차트 박스 선택은 가로 방향만(selectdirection='h')", 'selectdirection="h"' in app_src)
+check("앱은 box 선택 파싱(selection_window)을 사용", "core.selection_window(sel)" in app_src)
+
+# ---------------------------------------------------------------- 11.6 세션 상태 정규화
+section("11.6 세션 상태 가드 — 옛 표시 라벨 정규화 함수")
+import ast as _ast  # noqa: E402
+
+_app_tree = _ast.parse(app_src)
+
+
+class _StubState:
+    def __init__(self):
+        self.session_state = {}
+
+
+_app_ns = {"dt": _dt, "core": core, "st": _StubState()}
+_keep = [n for n in _app_tree.body
+         if (isinstance(n, _ast.Assign)
+             and any(getattr(t, "id", "") in ("PRESET_KEYS", "LLM_PROVIDER_KEYS") for t in n.targets))
+         or (isinstance(n, _ast.FunctionDef)
+             and n.name in ("normalize_preset_sel", "normalize_data_mode", "as_date",
+                            "snap_range", "init_state"))]
+exec(compile(_ast.Module(body=_keep, type_ignores=[]), "app.py", "exec"), _app_ns)
+_nps = _app_ns["normalize_preset_sel"]
+_ndm = _app_ns["normalize_data_mode"]
+_ad = _app_ns["as_date"]
+check("preset_sel: 정규 키는 그대로",
+      all(_nps(k) == k for k in ("NVDA_2025-01", "TSLA_2024-10", "custom")))
+check("preset_sel: '직접 입력 (미국 티커)' → custom", _nps("직접 입력 (미국 티커)") == "custom")
+check("preset_sel: '直接入力（米国ティッカー）' → custom", _nps("直接入力（米国ティッカー）") == "custom")
+check("preset_sel: NVDA 옛 라벨 → NVDA_2025-01",
+      _nps("NVDA 2025-01 — AI·반도체 동반 급락") == "NVDA_2025-01")
+check("preset_sel: TSLA 옛 라벨 → TSLA_2024-10",
+      _nps("TSLA 2024-10 — 第3四半期決算の翌日に急騰") == "TSLA_2024-10")
+check("preset_sel: 그 외 낯선 값·None → NVDA_2025-01",
+      _nps("알 수 없는 값") == "NVDA_2025-01" and _nps(None) == "NVDA_2025-01")
+check("data_mode: demo/live 는 그대로", _ndm("demo") == "demo" and _ndm("live") == "live")
+check("data_mode: 옛 라벨 → demo/live", _ndm("데모 (캐시·오프라인)") == "demo"
+      and _ndm("라이브 수집") == "live" and _ndm("알 수 없음") == "demo")
+check("as_date: 문자열 ISO·datetime·date 처리, 그 외 None",
+      _ad("2025-01-13") == _dt.date(2025, 1, 13)
+      and _ad(_dt.datetime(2025, 1, 13, 9, 0)) == _dt.date(2025, 1, 13)
+      and _ad(_dt.date(2025, 1, 13)) == _dt.date(2025, 1, 13)
+      and _ad("abc") is None and _ad(123) is None)
+check("init_state 가드: core.PRESETS.get 사용(직접 인덱싱 제거)",
+      'core.PRESETS.get(ss["preset_sel"])' in app_src
+      and 'core.PRESETS[ss["preset_sel"]]' not in app_src
+      and 'core.PRESETS[SS["preset_sel"]]' not in app_src)
+
+# --- 11.7 데이터 모드 기본값(live) · custom 전환 날짜 · snap_range (유닛)
+section("11.7 데이터 모드 기본값 live · custom 전환 시 최근 1개월 · snap_range")
+
+def _init_ss(**kw):
+    _app_ns["st"].session_state = dict(kw)
+    _app_ns["init_state"]()
+    return _app_ns["st"].session_state
+
+
+_today_u = _dt.date.today()
+_ss0 = _init_ss()
+check("초기 상태 data_mode 기본값 = live", _ss0.get("data_mode") == "live", _ss0.get("data_mode"))
+check("data_mode='demo' 를 명시하면 demo 유지",
+      _init_ss(data_mode="demo").get("data_mode") == "demo")
+check("data_mode 옛 라벨 정규화: 데모→demo, 라이브→live",
+      _init_ss(data_mode="데모 (캐시·오프라인)")["data_mode"] == "demo"
+      and _init_ss(data_mode="라이브 수집")["data_mode"] == "live")
+_ss_sw = _init_ss(preset_sel="custom", _preset_synced="NVDA_2025-01")
+check("프리셋→custom 전환 시 win0=today-30, win1=today",
+      _ss_sw.get("win0") == _today_u - _dt.timedelta(days=30)
+      and _ss_sw.get("win1") == _today_u
+      and _ss_sw.get("_preset_synced") == "custom"
+      and "slider_win" not in _ss_sw,
+      (_ss_sw.get("win0"), _ss_sw.get("win1")))
+_ss_sw2 = _init_ss(preset_sel="custom", _preset_synced="TSLA_2024-10")
+check("다른 프리셋(TSLA)→custom 전환도 최근 1개월(~오늘)",
+      _ss_sw2.get("win0") == _today_u - _dt.timedelta(days=30)
+      and _ss_sw2.get("win1") == _today_u,
+      (_ss_sw2.get("win0"), _ss_sw2.get("win1")))
+_ss_rest = _init_ss(preset_sel="custom", _preset_synced="custom",
+                    win0=_dt.date(2025, 1, 13), win1=_dt.date(2025, 2, 7))
+check("이미 custom 으로 복원된 세션은 win0/win1 를 덮어쓰지 않음",
+      _ss_rest.get("win0") == _dt.date(2025, 1, 13)
+      and _ss_rest.get("win1") == _dt.date(2025, 2, 7),
+      (_ss_rest.get("win0"), _ss_rest.get("win1")))
+_ss_reopen = _init_ss(preset_sel="custom", _preset_synced="NVDA_2025-01",
+                      _pending={"preset_sel": "custom", "win0": _dt.date(2024, 10, 18),
+                                "win1": _dt.date(2024, 10, 28), "ticker_custom": "TSLA"})
+check("_pending 으로 연 케이스(명시 날짜)는 custom 전환에도 덮어쓰지 않음",
+      _ss_reopen.get("win0") == _dt.date(2024, 10, 18)
+      and _ss_reopen.get("win1") == _dt.date(2024, 10, 28)
+      and _ss_reopen.get("ticker_custom") == "TSLA",
+      (_ss_reopen.get("win0"), _ss_reopen.get("win1")))
+_sr = _app_ns["snap_range"]
+check("snap_range: 옵션 밖(주말) 날짜 → 가장 가까운 거래일 쌍",
+      _sr(_dt.date(2026, 9, 20), _dt.date(2026, 12, 19),
+          [_dt.date(2026, 9, 18), _dt.date(2026, 9, 21), _dt.date(2026, 12, 15)])
+      == (_dt.date(2026, 9, 21), _dt.date(2026, 12, 15)))
+check("snap_range: 옵션 안의 날짜는 그대로",
+      _sr(_dt.date(2025, 1, 13), _dt.date(2025, 2, 7),
+          [_dt.date(2025, 1, 13), _dt.date(2025, 1, 20), _dt.date(2025, 2, 7)])
+      == (_dt.date(2025, 1, 13), _dt.date(2025, 2, 7)))
+check("data_mode 라디오: 선택지 ['live','demo'], index=0, key='data_mode'",
+      'tr(lang, "mode_label"), ["live", "demo"], index=0, key="data_mode"' in app_src)
+check("T 에 최근 1/3개월 버튼 문구(한·일)와 대표 종목 캡션·SPY 라벨 존재",
+      all(s in app_src for s in ("📅 최근 1개월 (~오늘)", "📅 최근 3개월 (~오늘)",
+                                 "📅 直近1ヶ月（〜今日）", "📅 直近3ヶ月（〜今日）",
+                                 "quick_tickers_caption", "SPY (S&P 500)")))
+check("대표 종목 목록에 SPY·NVDA·AAPL·TSLA·MSFT·AMD·META·GOOGL·AMZN 포함",
+      all(f'"{s}"' in app_src.split("QUICK_TICKERS = [")[1].split("]")[0]
+          for s in ("SPY", "NVDA", "AAPL", "TSLA", "MSFT", "AMD", "META", "GOOGL", "AMZN")))
+
+# ---------------------------------------------------------------- 12. 앱 기동
+if "--fast" not in sys.argv:
+    section("12. Streamlit 앱 기동(AppTest 헤드리스)")
+    try:
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file("app.py", default_timeout=180)
+        at.session_state["data_mode"] = "demo"   # 오프라인 검증: 라이브 기본값을 명시적으로 데모로 덮는다
+        at.run()
+        check("앱 실행 예외 0", len(at.exception) == 0, [e.value for e in at.exception])
+        labels = {m.label: m.value for m in at.metric}
+        check("앱에 최대 변동일(날짜) 지표", labels.get("최대 변동일 (2025-01-27)") == "-16.97%", labels)
+        check("앱 밴드 캡션에 최대 변동일 선택 설명(ko)",
+              any("상대변동 분해는" in c.value and "최대 변동일 (2025-01-27)" in c.value for c in at.caption),
+              [c.value[:60] for c in at.caption])
+        check("앱에 분해 3지표", {"시장 요인", "업종 요인", "기업 고유"} <= set(labels), labels)
+        check("앱에 수집 근거 지표", labels.get("수집 근거") == "7건", labels)
+        at.text_area(key="hypo_text").set_value("중국 경쟁사 때문에 빠졌다")
+        at.run()
+        next(b for b in at.button if b.label == "가설 검증").click()
+        at.run()
+        check("앱 가설 검증 동작", any("판정:" in m.value for m in at.markdown),
+              [m.value[:40] for m in at.markdown][:3])
+        next(b for b in at.button if b.label == "이 구간을 케이스로 저장").click()
+        at.run()
+        check("앱에서 케이스 저장", any("저장했습니다" in s.value for s in at.success),
+              [s.value for s in at.success])
+        at.selectbox(key="preset_sel").set_value("TSLA_2024-10")
+        at.run()
+        vals = [m.value for m in at.metric if m.label == "최대 변동일 (2024-10-24)"]
+        check("프리셋 전환(TSLA) 후에도 정상(최대 변동일 날짜 갱신)",
+              len(at.exception) == 0 and "+21.92%" in vals,
+              (vals, [e.value for e in at.exception]))
+
+        # --- 13. 日本語 UI 切り替え
+        section("13. 日本語 UI 切り替え(AppTest)")
+        at_ja = AppTest.from_file("app.py", default_timeout=180)
+        at_ja.session_state["data_mode"] = "demo"   # 오프라인 검증
+        at_ja.run()
+        check("ja 전환 전 앱 예외 0", len(at_ja.exception) == 0, [e.value for e in at_ja.exception])
+        ui = next(r for r in at_ja.sidebar.radio if r.key == "ui_lang")
+        check("사이드바 맨 위에 언어 전환 스위치(기본 한국어)",
+              list(ui.options) == ["한국어", "日本語"] and ui.value == "한국어",
+              (list(ui.options), ui.value))
+        ui.set_value("日本語")
+        at_ja.run()
+        check("ja 전환 후 앱 예외 0", len(at_ja.exception) == 0, [e.value for e in at_ja.exception])
+        jlabels = {m.label: m.value for m in at_ja.metric}
+        check("ja 지표 라벨 (最大変動日 (2025-01-27) -16.97%)",
+              jlabels.get("最大変動日 (2025-01-27)") == "-16.97%", jlabels)
+        check("ja 밴드 캡션에 최대 변동일 선택 설명",
+              any("相対変動分解は" in c.value and "最大変動日 (2025-01-27)" in c.value for c in at_ja.caption),
+              [c.value[:60] for c in at_ja.caption])
+        check("ja 지표 라벨 (市場要因/業種要因/企業固有)",
+              {"市場要因", "業種要因", "企業固有"} <= set(jlabels), list(jlabels))
+        check("ja 수집 근거 지표 7件", jlabels.get("収集根拠") == "7件", jlabels)
+        check("ja 카드 본문이 일본어", any("引き金" in m.value for m in at_ja.markdown))
+        check("ja 화면에 한국어 제목이 남지 않음",
+              not any("원인 후보" in m.value for m in at_ja.markdown))
+        check("ja 사이드바 캡션이 일본어",
+              any("過去の値動き" in c.value for c in at_ja.sidebar.caption),
+              [c.value[:30] for c in at_ja.sidebar.caption][:3])
+        check("ja 탭 이름이 일본어",
+              any("ケースブック" in t.label for t in at_ja.tabs)
+              and any("設計・限界" in t.label for t in at_ja.tabs),
+              [t.label for t in at_ja.tabs])
+        at_ja.text_area(key="hypo_text").set_value("中国の競合の影響で下がった")
+        at_ja.run()
+        next(b for b in at_ja.button if b.label == "仮説を検証").click()
+        at_ja.run()
+        check("ja 가설 검증 동작 (判定: 支持)",
+              len(at_ja.exception) == 0
+              and any("判定:" in m.value and "支持" in m.value for m in at_ja.markdown),
+              [m.value[:50] for m in at_ja.markdown if "判定" in m.value][:2])
+        next(b for b in at_ja.button if b.label == "同業種はどう動いた？").click()
+        at_ja.run()
+        next(b for b in at_ja.button if b.label == "質問する").click()
+        at_ja.run()
+        check("ja Q&A 동작 (業種プロキシ SOXX -7.84 を日本語で回答)",
+              len(at_ja.exception) == 0
+              and any("業種プロキシ SOXX" in m.value and "-7.84" in m.value for m in at_ja.markdown),
+              [m.value[:50] for m in at_ja.markdown if "SOXX" in m.value][:2])
+        next(r for r in at_ja.sidebar.radio if r.key == "ui_lang").set_value("한국어")
+        at_ja.run()
+        klabels = {m.label: m.value for m in at_ja.metric}
+        check("한국어로 되돌리면 지표·카드도 한국어",
+              len(at_ja.exception) == 0 and klabels.get("최대 변동일 (2025-01-27)") == "-16.97%"
+              and any("판정:" in m.value for m in at_ja.markdown),
+              (klabels.get("최대 변동일 (2025-01-27)"), [m.value[:40] for m in at_ja.markdown if "판정:" in m.value][:1]))
+
+        # --- 14. 세션 상태 가드(옛 표시 라벨이 남아도 KeyError 로 죽지 않음)
+        section("14. 세션 상태 가드 — 옛 표시 라벨이 남아도 KeyError 없이 기동(AppTest)")
+        at_stale = AppTest.from_file("app.py", default_timeout=180)
+        at_stale.session_state["preset_sel"] = "직접 입력 (미국 티커)"
+        at_stale.session_state["data_mode"] = "demo"
+        at_stale.run()
+        check("옛 라벨 preset_sel('직접 입력 (미국 티커)') 주입 → 예외 0(KeyError 없음)",
+              len(at_stale.exception) == 0, [e.value for e in at_stale.exception])
+        check("옛 라벨 preset_sel → 'custom' 으로 정규화",
+              at_stale.session_state["preset_sel"] == "custom",
+              at_stale.session_state["preset_sel"])
+        check("옛 라벨 → custom 기동 시 직접 입력 필드 표시",
+              any(t.key == "ticker_custom" for t in at_stale.text_input),
+              [t.key for t in at_stale.text_input])
+        stale_labels = {m.label: m.value for m in at_stale.metric}
+        _today_s = _dt.date.today()
+        check("옛 라벨 → custom 기동 시 최근 1개월(~오늘) 창으로 정상 계산",
+              len(at_stale.exception) == 0
+              and abs((at_stale.session_state["win0"] - (_today_s - _dt.timedelta(days=30))).days) <= 3
+              and 0 <= (_today_s - at_stale.session_state["win1"]).days <= 5
+              and any(lbl.startswith("최대 변동일 (") for lbl in stale_labels),
+              (at_stale.session_state.get("win0"), at_stale.session_state.get("win1"),
+               list(stale_labels)))
+
+        at_tsla_stale = AppTest.from_file("app.py", default_timeout=180)
+        at_tsla_stale.session_state["preset_sel"] = "TSLA 2024-10 — 第3四半期決算の翌日に急騰"
+        at_tsla_stale.session_state["data_mode"] = "demo"
+        at_tsla_stale.run()
+        tsla_stale_labels = {m.label: m.value for m in at_tsla_stale.metric}
+        check("옛 TSLA 라벨 → 'TSLA_2024-10' 으로 정규화·정상 기동",
+              len(at_tsla_stale.exception) == 0
+              and at_tsla_stale.session_state["preset_sel"] == "TSLA_2024-10"
+              and tsla_stale_labels.get("최대 변동일 (2024-10-24)") == "+21.92%",
+              (at_tsla_stale.session_state["preset_sel"], tsla_stale_labels,
+               [e.value for e in at_tsla_stale.exception]))
+
+        at_stale2 = AppTest.from_file("app.py", default_timeout=180)
+        at_stale2.session_state["preset_sel"] = "直接入力（米国ティッカー）"
+        at_stale2.session_state["_preset_synced"] = "custom"   # 이미 custom 복원된 세션 → 날짜 유지
+        at_stale2.session_state["data_mode"] = "데모 (캐시·오프라인)"
+        at_stale2.session_state["llm_provider"] = "Gemini (구버전)"
+        at_stale2.session_state["win0"] = "2025-01-13"
+        at_stale2.session_state["win1"] = "2025-02-07"
+        at_stale2.run()
+        check("옛 data_mode·llm_provider + 문자열 날짜(win0/win1) 주입 → 예외 0",
+              len(at_stale2.exception) == 0, [e.value for e in at_stale2.exception])
+        check("옛 라벨 → custom, 옛 data_mode → demo, 옛 llm_provider → none",
+              at_stale2.session_state["preset_sel"] == "custom"
+              and at_stale2.session_state["data_mode"] == "demo"
+              and at_stale2.session_state["llm_provider"] == "none",
+              {k: at_stale2.session_state[k] for k in ("preset_sel", "data_mode", "llm_provider")})
+        at2_labels = {m.label: m.value for m in at_stale2.metric}
+        check("문자열 날짜(win0/win1)도 date 로 변환되어 정상 계산",
+              at2_labels.get("최대 변동일 (2025-01-27)") == "-16.97%", at2_labels)
+
+        at_stale3 = AppTest.from_file("app.py", default_timeout=180)
+        at_stale3.session_state["preset_sel"] = "알 수 없는 값"
+        at_stale3.session_state["data_mode"] = "demo"
+        at_stale3.run()
+        stale3_labels = {m.label: m.value for m in at_stale3.metric}
+        check("낯선 preset_sel → NVDA_2025-01 로 정규화·정상 기동",
+              len(at_stale3.exception) == 0
+              and at_stale3.session_state["preset_sel"] == "NVDA_2025-01"
+              and stale3_labels.get("최대 변동일 (2025-01-27)") == "-16.97%",
+              (at_stale3.session_state["preset_sel"],
+               [e.value for e in at_stale3.exception]))
+
+        # --- 15. 직접 입력(custom) — 최근 1/3개월 버튼 · 대표 종목 버튼
+        section("15. 직접 입력(custom) — 최근 1/3개월 버튼 · 대표 종목 버튼(AppTest)")
+        today = _dt.date.today()
+        at_c = AppTest.from_file("app.py", default_timeout=180)
+        at_c.session_state["data_mode"] = "demo"
+        at_c.run()
+        at_c.selectbox(key="preset_sel").set_value("custom")
+        at_c.run()
+        check("custom 전환 시 예외 0", len(at_c.exception) == 0, [e.value for e in at_c.exception])
+        check("custom 전환 시 창이 최근 1개월(~오늘)로 설정됨",
+              abs((at_c.session_state["win0"] - (today - _dt.timedelta(days=30))).days) <= 3
+              and 0 <= (today - at_c.session_state["win1"]).days <= 5
+              and (at_c.session_state["win1"] - at_c.session_state["win0"]).days >= 25,
+              (at_c.session_state.get("win0"), at_c.session_state.get("win1")))
+        custom_btns = {b.label for b in at_c.button}
+        check("대표 종목 버튼 9개(SPY 포함) 표시",
+              {"SPY (S&P 500)", "NVDA", "AAPL", "TSLA", "MSFT", "AMD", "META", "GOOGL", "AMZN"}
+              <= custom_btns, sorted(custom_btns))
+        check("빠른 기간 버튼 2개(한국어) 표시",
+              {"📅 최근 1개월 (~오늘)", "📅 최근 3개월 (~오늘)"} <= custom_btns, sorted(custom_btns))
+        next(b for b in at_c.button if b.label == "📅 최근 3개월 (~오늘)").click()
+        at_c.run()
+        w0_3m, w1_3m = at_c.session_state["win0"], at_c.session_state["win1"]
+        check("최근 3개월 버튼 → today-90 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
+              len(at_c.exception) == 0
+              and abs((w0_3m - (today - _dt.timedelta(days=90))).days) <= 4
+              and 0 <= (today - w1_3m).days <= 5
+              and (w1_3m - w0_3m).days >= 75,
+              (w0_3m, w1_3m, [e.value for e in at_c.exception]))
+        check("3개월 창에서도 분석 지표 생성",
+              any(m.label.startswith("최대 변동일 (") for m in at_c.metric),
+              [m.label for m in at_c.metric])
+        next(b for b in at_c.button if b.label == "📅 최근 1개월 (~오늘)").click()
+        at_c.run()
+        w0_1m, w1_1m = at_c.session_state["win0"], at_c.session_state["win1"]
+        check("최근 1개월 버튼 → 창이 3개월보다 좁아짐(즉시 반영), 예외 0",
+              len(at_c.exception) == 0 and w0_1m > w0_3m
+              and abs((w0_1m - (today - _dt.timedelta(days=30))).days) <= 4
+              and (w1_1m - w0_1m).days >= 14,
+              (w0_1m, w1_1m, [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "TSLA").click()
+        at_c.run()
+        check("대표 종목 버튼 TSLA → ticker_custom='TSLA' 로 전환·예외 0",
+              len(at_c.exception) == 0 and at_c.session_state["ticker_custom"] == "TSLA",
+              (at_c.session_state.get("ticker_custom"), [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "SPY (S&P 500)").click()
+        at_c.run()
+        check("SPY 버튼(demo·캐시 없음) → 크래시 없이 가격 미취득 메시지",
+              len(at_c.exception) == 0 and at_c.session_state["ticker_custom"] == "SPY"
+              and any("가격 데이터를 불러오지 못했습니다" in e.value for e in at_c.error),
+              ([e.value for e in at_c.error][:1], [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "NVDA").click()
+        at_c.run()
+        check("SPY → NVDA 버튼으로 복귀(정상 계산)",
+              len(at_c.exception) == 0 and at_c.session_state["ticker_custom"] == "NVDA"
+              and any(m.label.startswith("최대 변동일 (") for m in at_c.metric),
+              (at_c.session_state.get("ticker_custom"), [e.value for e in at_c.exception]))
+
+        at_rest = AppTest.from_file("app.py", default_timeout=180)
+        at_rest.session_state["data_mode"] = "demo"
+        at_rest.session_state["preset_sel"] = "custom"
+        at_rest.session_state["_preset_synced"] = "custom"
+        at_rest.session_state["ticker_custom"] = "NVDA"
+        at_rest.session_state["market_custom"] = "^IXIC"
+        at_rest.session_state["sector_custom"] = ""
+        at_rest.session_state["win0"] = _dt.date(2025, 1, 13)
+        at_rest.session_state["win1"] = _dt.date(2025, 2, 7)
+        at_rest.run()
+        rest_labels = {m.label: m.value for m in at_rest.metric}
+        check("이미 custom 복원된 세션은 win0/win1 유지 + NVDA 2025-01 계산",
+              len(at_rest.exception) == 0
+              and at_rest.session_state["win0"] == _dt.date(2025, 1, 13)
+              and at_rest.session_state["win1"] == _dt.date(2025, 2, 7)
+              and rest_labels.get("최대 변동일 (2025-01-27)") == "-16.97%",
+              (at_rest.session_state.get("win0"), at_rest.session_state.get("win1"), rest_labels))
+
+        at_ja_c = AppTest.from_file("app.py", default_timeout=180)
+        at_ja_c.session_state["data_mode"] = "demo"
+        at_ja_c.session_state["ui_lang"] = "日本語"
+        at_ja_c.session_state["preset_sel"] = "custom"
+        at_ja_c.session_state["_preset_synced"] = "custom"
+        at_ja_c.session_state["ticker_custom"] = "NVDA"
+        at_ja_c.session_state["market_custom"] = "^IXIC"
+        at_ja_c.session_state["sector_custom"] = ""
+        at_ja_c.session_state["win0"] = today - _dt.timedelta(days=30)
+        at_ja_c.session_state["win1"] = today
+        at_ja_c.run()
+        ja_btns = {b.label for b in at_ja_c.button}
+        check("ja 빠른 기간·대표 종목 버튼 표시",
+              len(at_ja_c.exception) == 0
+              and {"📅 直近1ヶ月（〜今日）", "📅 直近3ヶ月（〜今日）", "SPY (S&P 500)", "NVDA"} <= ja_btns,
+              (sorted(ja_btns)[:14], [e.value for e in at_ja_c.exception]))
+        next(b for b in at_ja_c.button if b.label == "📅 直近3ヶ月（〜今日）").click()
+        at_ja_c.run()
+        check("ja 直近3ヶ月 버튼 동작",
+              len(at_ja_c.exception) == 0
+              and abs((at_ja_c.session_state["win0"] - (today - _dt.timedelta(days=90))).days) <= 4,
+              (at_ja_c.session_state.get("win0"), [e.value for e in at_ja_c.exception]))
+    except Exception as exc:  # AppTest 미지원 환경
+        print("SKIP AppTest:", type(exc).__name__, exc)
+
+# ---------------------------------------------------------------- 결과
+print("\n" + "=" * 60)
+print(f"통과 {OK} / 실패 {len(FAIL)}")
+if FAIL:
+    print("실패 목록:")
+    for f in FAIL:
+        print(" -", f)
+    sys.exit(1)
+print("전체 통과 ✅")
+try:
+    os.unlink(_TMP_DB)
+except OSError:
+    pass

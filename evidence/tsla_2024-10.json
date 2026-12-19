@@ -1,0 +1,116 @@
+{
+  "case_id": "TSLA_2024-10",
+  "ticker": "TSLA",
+  "company": "Tesla, Inc.",
+  "benchmark": "^IXIC",
+  "sector_proxy": null,
+  "window": [
+    "2024-10-18",
+    "2024-10-28"
+  ],
+  "focus_day": "2024-10-24",
+  "focus_label": "3분기 실적 발표 다음 날 +21.92%",
+  "evidence": [
+    {
+      "id": "T1",
+      "date": "2024-10-23",
+      "type": "disclosure",
+      "publisher": "SEC EDGAR / Tesla Form 8-K (Item 2.02, 9.01) + Exhibit 99.1",
+      "title": "3분기 2024 실적 발표 (Q3 2024 Update)",
+      "snippet": "$2.7B GAAP operating income in Q3, $2.2B GAAP net income in Q3, $2.5B non-GAAP net income ... Our cost of goods sold (COGS) per vehicle came down to its lowest level ever at ~$35,100 ... record third-quarter volumes ... The Energy business achieved another strong quarter with a record gross margin ... Free cash flow of $2.7B in Q3.",
+      "url": "https://www.sec.gov/Archives/edgar/data/1318605/000162828024043432/exhibit.htm",
+      "tier_hint": "high",
+      "title_ja": "2024年第3四半期 決算発表（Q3 2024 Update）",
+      "publisher_ja": "SEC EDGAR / Tesla Form 8-K (Item 2.02, 9.01) + Exhibit 99.1"
+    },
+    {
+      "id": "T2",
+      "date": "2024-10-23",
+      "type": "disclosure",
+      "publisher": "SEC EDGAR / Tesla Form 8-K (본문)",
+      "title": "8-K: 2024-10-23 실적 공시 본문 (Item 2.02 Results of Operations and Financial Condition)",
+      "snippet": "Item 2.02 Results of Operations and Financial Condition — On October 23, 2024, Tesla, Inc. issued a press release announcing its financial results for the quarter ended September 30, 2024.",
+      "url": "https://www.sec.gov/Archives/edgar/data/1318605/000162828024043432/tsla-20241023.htm",
+      "tier_hint": "high",
+      "title_ja": "8-K: 2024-10-23 決算開示の本文（Item 2.02 Results of Operations and Financial Condition）",
+      "publisher_ja": "SEC EDGAR / Tesla Form 8-K（本文）"
+    },
+    {
+      "id": "T3",
+      "date": "2024-10-24",
+      "type": "market",
+      "publisher": "Yahoo Finance (일별 종가)",
+      "title": "당일 시장 내부: TSLA +21.92% / 나스닥 +0.76%",
+      "snippet": "시장은 평온(+0.76%)한데 종목만 +21.92%로 폭등. 거래량 2억449만주 = 전일(8,094만주)의 2.5배. 3분기 실적 발표는 10/23 장 마감 후였고, 상승은 그 다음 거래일에 나타났다.",
+      "url": "",
+      "tier_hint": "high",
+      "publisher_ja": "Yahoo Finance（日次終値）",
+      "title_ja": "当日の市場内部: TSLA +21.92% / ナスダック +0.76%",
+      "snippet_ja": "市場は穏やか（+0.76%）なのに、銘柄だけ +21.92% と急騰。出来高 2億449万株 = 前日（8,094万株）の 2.5倍。第3四半期決算の発表は 10/23 の取引終了後で、上昇は翌営業日に現れた。"
+    }
+  ],
+  "negative_finding": {
+    "claim": "이 구간에 시장 전체를 움직인 매크로 이벤트는 확인되지 않음(나스닥 일간 등락 -1.63%〜+0.76% 범위).",
+    "method": "지수 일별 등락률 계산(2024-10-18〜10-28)",
+    "url": ""
+  },
+  "answer_cached": {
+    "high": [
+      {
+        "claim": "10월 23일 장 마감 후 발표된 3분기 실적이 직접 촉매. 영업이익 27억 달러, non-GAAP 순이익 25억 달러, 차량당 원가 약 3만5,100달러(역대 최저), 잉여현금흐름 27억 달러. 다음 날 주가는 +21.92% 올랐다.",
+        "evidence_ids": [
+          "T1",
+          "T2",
+          "T3"
+        ],
+        "caveat": null,
+        "confidence": 0.9
+      }
+    ],
+    "mid": [],
+    "low": [
+      {
+        "claim": "시장 요인은 이날 거의 작용하지 않았다(나스닥 +0.76%). 따라서 이 상승은 '시장 전체'가 아니라 종목 고유 요인으로 분류하는 것이 타당하다.",
+        "evidence_ids": [
+          "T3"
+        ],
+        "caveat": null,
+        "confidence": 0.7
+      }
+    ],
+    "unverified_hypotheses": [
+      "실적 발표 후 공매도 커버링이 상승 폭을 키웠을 수 있다(보유 데이터 없음).",
+      "10월 10일 'We, Robot' 행사에서 제시한 자율주행 로보택시 계획이 투자심리를 뒷받침했을 수 있다(구간 밖, 검증 안 함)."
+    ]
+  },
+  "focus_label_ja": "第3四半期決算の翌日に +21.92%",
+  "answer_cached_ja": {
+    "high": [
+      {
+        "claim": "10月23日の取引終了後に発表された第3四半期決算が直接の触媒。営業利益 27億ドル、non-GAAP 純利益 25億ドル、車両当たりのコスト約3万5,100ドル（過去最低）、フリーキャッシュフロー 27億ドル。翌日の株価は +21.92% 上昇した。",
+        "evidence_ids": [
+          "T1",
+          "T2",
+          "T3"
+        ],
+        "caveat": null,
+        "confidence": 0.9
+      }
+    ],
+    "mid": [],
+    "low": [
+      {
+        "claim": "市場要因はこの日ほとんど働いていない（ナスダック +0.76%）。したがってこの上昇は『市場全体』ではなく、銘柄固有の要因として分類するのが妥当だ。",
+        "evidence_ids": [
+          "T3"
+        ],
+        "caveat": null,
+        "confidence": 0.7
+      }
+    ],
+    "unverified_hypotheses": [
+      "決算発表後のショートカバーが上昇幅を膨らませた可能性がある（保有データなし）。",
+      "10月10日の『We, Robot』イベントで示した自動運転ロボタクシー計画が投資心理を支えた可能性がある（期間外・未検証）。"
+    ]
+  }
+}
