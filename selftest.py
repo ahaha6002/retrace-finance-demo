@@ -487,6 +487,180 @@ with patch("requests.post", side_effect=ConnectionError("network down")):
 check("test_connection: 연결 예외 → 던지지 않고 ok=False · 'ConnectionError: network down'",
       _tc_ex["ok"] is False and _tc_ex["message"] == "ConnectionError: network down", _tc_ex)
 
+# ---------------------------------------------------------------- 10.6 자동 모델 선택(기본 모델 404 → /models 폴백)
+section("10.6 모델 자동 선택 — 기본 모델 404 시 /models 목록에서 대체 모델 선택")
+
+_saved_auto_cache = dict(llm_mod.AUTO_MODEL_CACHE)
+llm_mod.AUTO_MODEL_CACHE.clear()
+
+_cl_models = [
+    {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+    {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+]
+with patch("requests.get", return_value=_mock_http(200, {"models": _cl_models})) as _get_gl:
+    _gl = llm_mod.list_gemini_models("k-list")
+check("list_gemini_models: generateContent 지원 모델만 models/ 접두어 제거해 반환",
+      _gl == ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash",
+              "gemini-2.5-flash-preview-tts"]
+      and _get_gl.call_args.args[0] == "https://generativelanguage.googleapis.com/v1beta/models"
+      and _get_gl.call_args.kwargs["params"] == {"key": "k-list"},
+      (_gl, _get_gl.call_args))
+check("pick_gemini_model: flash-lite 최우선 · tts 등 비채팅 모델 회피",
+      llm_mod.pick_gemini_model(_gl) == "gemini-3.5-flash-lite",
+      llm_mod.pick_gemini_model(_gl))
+check("pick_gemini_model: flash-lite 없으면 flash 중 최신 버전",
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.5-flash"])
+      == "gemini-3.1-flash",
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.5-flash"]))
+check("pick_gemini_model: flash 계열 없으면 gemini 최신 버전",
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.0-pro"]) == "gemini-3.0-pro",
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.0-pro"]))
+check("pick_gemini_model: 빈 목록 → ''", llm_mod.pick_gemini_model([]) == "")
+
+# 기본 gemini-3.5-flash-lite 가 목록에 없는(폐기된) 상황
+_gem_avail = [
+    {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+]
+_gem_404 = _mock_http(404, {"error": {"message": "This model models/gemini-3.5-flash-lite is no longer available to new users."}})
+_gem_ok_auto = _mock_http(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+with patch("requests.post", side_effect=[_gem_404, _gem_ok_auto]) as _post_g, \
+        patch("requests.get", return_value=_mock_http(200, {"models": _gem_avail})) as _get_g:
+    _tc_g404 = llm_mod.test_connection("gemini", "gem-404-key")
+check("test_connection: Gemini 기본 모델 404 → GET /models 후 flash-lite 자동 선택·재시도 성공",
+      _tc_g404["ok"] is True and _tc_g404["model"] == "gemini-2.5-flash-lite"
+      and _tc_g404["message"] == "OK"
+      and _post_g.call_count == 2
+      and "models/gemini-3.5-flash-lite:generateContent" in _post_g.call_args_list[0].args[0]
+      and "models/gemini-2.5-flash-lite:generateContent" in _post_g.call_args_list[1].args[0]
+      and _get_g.call_count == 1
+      and _get_g.call_args.args[0] == "https://generativelanguage.googleapis.com/v1beta/models"
+      and _get_g.call_args.kwargs["params"] == {"key": "gem-404-key"},
+      (_tc_g404, _post_g.call_count, _get_g.call_count, _get_g.call_args))
+_g_key = llm_mod._auto_model_cache_key("gemini", "", "gem-404-key")
+check("모델 자동 해석 결과가 (provider, base_url, 키 지문) 캐시에 저장",
+      llm_mod.AUTO_MODEL_CACHE.get(_g_key) == "gemini-2.5-flash-lite",
+      (llm_mod.AUTO_MODEL_CACHE, _g_key))
+with patch("requests.post", return_value=_gem_ok_auto) as _post_g2, \
+        patch("requests.get") as _get_g2:
+    _tc_g404b = llm_mod.test_connection("gemini", "gem-404-key")
+check("test_connection: 두 번째 호출은 캐시된 모델로 바로 요청 · /models 재호출 없음",
+      _tc_g404b["ok"] is True and _tc_g404b["model"] == "gemini-2.5-flash-lite"
+      and _post_g2.call_count == 1
+      and "models/gemini-2.5-flash-lite:generateContent" in _post_g2.call_args.args[0]
+      and _get_g2.call_count == 0,
+      (_tc_g404b, _post_g2.call_count, _get_g2.call_count))
+
+_explicit_404 = _mock_http(404, {"error": {"message": "not found"}})
+with patch("requests.post", return_value=_explicit_404), patch("requests.get") as _get_ex:
+    _tc_ex404 = llm_mod.test_connection("gemini", "gem-explicit-key", model="gemini-9-nonexistent")
+check("test_connection: 모델명을 명시했는데 404 → 자동 변경하지 않고 실패 반환",
+      _tc_ex404["ok"] is False and _tc_ex404["model"] == "gemini-9-nonexistent"
+      and "Gemini HTTP 404: not found" in _tc_ex404["message"]
+      and _get_ex.call_count == 0, _tc_ex404)
+
+with patch("requests.post", return_value=_gem_404), \
+        patch("requests.get", return_value=_mock_http(200, {"models": []})):
+    _tc_empty_list = llm_mod.test_connection("gemini", "gem-empty-list-key")
+check("test_connection: 404 후 /models 가 비어 있으면 원래 404 오류 반환",
+      _tc_empty_list["ok"] is False and "Gemini HTTP 404" in _tc_empty_list["message"]
+      and _tc_empty_list["model"] == "gemini-3.5-flash-lite", _tc_empty_list)
+
+_gem_json_ok = _mock_http(200, {"candidates": [{"content": {"parts": [{"text": "{\"ok\": true}"}]}}]})
+with patch("requests.post", side_effect=[_gem_404, _gem_json_ok]) as _post_cj, \
+        patch("requests.get", return_value=_mock_http(200, {"models": _gem_avail})) as _get_cj:
+    _out_cj, _meta_cj = llm_mod.call_json("auto gemini prompt", provider="gemini",
+                                           api_key="gem-404-calljson", use_cache=False)
+check("call_json: Gemini 기본 모델 404 → /models 자동 선택 후 JSON 응답 성공 · meta.model 갱신",
+      _out_cj == {"ok": True} and _meta_cj["model"] == "gemini-2.5-flash-lite"
+      and _meta_cj["provider"] == "gemini" and _meta_cj["cached"] is False
+      and _post_cj.call_count == 2 and _get_cj.call_count == 1
+      and "models/gemini-2.5-flash-lite:generateContent" in _post_cj.call_args_list[1].args[0]
+      and _post_cj.call_args_list[1].kwargs["json"]["contents"][0]["parts"][0]["text"]
+      == "auto gemini prompt",
+      (_out_cj, _meta_cj, _post_cj.call_count))
+
+with patch("requests.post", return_value=_explicit_404), patch("requests.get") as _get_ex2:
+    try:
+        llm_mod.call_json("explicit 404", provider="gemini", api_key="gem-explicit-cj",
+                          model="gemini-9-nonexistent", use_cache=False)
+        _cj_exc = None
+    except llm_mod.LLMError as _e:
+        _cj_exc = str(_e)
+check("call_json: 모델명 명시 + 404 → 자동 변경 없이 LLMError 그대로",
+      _cj_exc is not None and "Gemini HTTP 404" in _cj_exc and _get_ex2.call_count == 0, _cj_exc)
+
+# OpenAI 호환(로컬 Ollama 포함)
+check("pick_openai_model: gpt-4o-mini 정확 일치 최우선",
+      llm_mod.pick_openai_model(["gpt-4o", "gpt-4o-mini-2024-07-18", "gpt-4o-mini"]) == "gpt-4o-mini",
+      llm_mod.pick_openai_model(["gpt-4o", "gpt-4o-mini-2024-07-18", "gpt-4o-mini"]))
+check("pick_openai_model: gpt-4 계열이 없으면 gpt- 후보 → 없으면 목록 첫 모델(Ollama 등)",
+      llm_mod.pick_openai_model(["gpt-4o", "gpt-3.5-turbo", "llama3.1:8b"]) == "gpt-4o"
+      and llm_mod.pick_openai_model(["llama3.1:8b", "gpt-3.5-turbo"]) == "gpt-3.5-turbo"
+      and llm_mod.pick_openai_model(["llama3.1:8b", "qwen2.5:7b"]) == "llama3.1:8b",
+      (llm_mod.pick_openai_model(["gpt-4o", "gpt-3.5-turbo", "llama3.1:8b"]),
+       llm_mod.pick_openai_model(["llama3.1:8b", "gpt-3.5-turbo"]),
+       llm_mod.pick_openai_model(["llama3.1:8b", "qwen2.5:7b"])))
+check("pick_openai_model: 임베딩 등 비채팅 모델 회피",
+      llm_mod.pick_openai_model(["text-embedding-3-small", "llama3:latest"]) == "llama3:latest",
+      llm_mod.pick_openai_model(["text-embedding-3-small", "llama3:latest"]))
+with patch("requests.get", return_value=_mock_http(200, {"data": [{"id": "gpt-4o"}]})) as _get_ol:
+    _ol = llm_mod.list_openai_models("k", base_url="http://localhost:11434/v1/chat/completions")
+check("list_openai_models: base_url 이 /chat/completions 로 끝나도 {base}/models 로 조회",
+      _ol == ["gpt-4o"] and _get_ol.call_args.args[0] == "http://localhost:11434/v1/models",
+      (_ol, _get_ol.call_args))
+
+_oa_404 = _mock_http(404, {"error": {"message": "The model `gpt-4o-mini` does not exist"}})
+_oa_ok_auto = _mock_http(200, {"choices": [{"message": {"content": "OK"}}]})
+_oa_models_avail = {"object": "list", "data": [
+    {"id": "text-embedding-3-small", "object": "model"},
+    {"id": "llama3.1:8b", "object": "model"},
+    {"id": "gpt-3.5-turbo", "object": "model"},
+    {"id": "gpt-4o", "object": "model"},
+]}
+with patch("requests.post", side_effect=[_oa_404, _oa_ok_auto]) as _post_oa, \
+        patch("requests.get", return_value=_mock_http(200, _oa_models_avail)) as _get_oa:
+    _tc_oa404 = llm_mod.test_connection("openai", "sk-404-key", base_url="http://localhost:11434/v1")
+check("test_connection: OpenAI 호환 기본 모델 404 → GET {base}/models 후 gpt-4 우선 후보 선택",
+      _tc_oa404["ok"] is True and _tc_oa404["model"] == "gpt-4o"
+      and _post_oa.call_count == 2
+      and _post_oa.call_args_list[0].kwargs["json"]["model"] == "gpt-4o-mini"
+      and _post_oa.call_args_list[1].kwargs["json"]["model"] == "gpt-4o"
+      and _get_oa.call_count == 1
+      and _get_oa.call_args.args[0] == "http://localhost:11434/v1/models"
+      and _get_oa.call_args.kwargs["headers"] == {"Authorization": "Bearer sk-404-key"},
+      (_tc_oa404, _get_oa.call_args, _post_oa.call_count))
+with patch("requests.post", return_value=_oa_ok_auto) as _post_oa2, \
+        patch("requests.get") as _get_oa2:
+    _tc_oa404b = llm_mod.test_connection("openai", "sk-404-key", base_url="http://localhost:11434/v1")
+check("test_connection: OpenAI 호환 두 번째 호출은 캐시된 모델 사용 · /models 재호출 없음",
+      _tc_oa404b["ok"] is True and _tc_oa404b["model"] == "gpt-4o"
+      and _post_oa2.call_count == 1 and _post_oa2.call_args.kwargs["json"]["model"] == "gpt-4o"
+      and _get_oa2.call_count == 0, (_tc_oa404b, _get_oa2.call_count))
+
+_oa_json_ok = _mock_http(200, {"choices": [{"message": {"content": "{\"a\": 2}"}}]})
+with patch("requests.post", side_effect=[_oa_404, _oa_json_ok]) as _post_oc, \
+        patch("requests.get", return_value=_mock_http(200, {"data": [{"id": "gpt-3.5-turbo"}, {"id": "gpt-4o"}]})) as _get_oc:
+    _out_oc, _meta_oc = llm_mod.call_json("auto openai prompt", provider="openai",
+                                           api_key="sk-404-calljson",
+                                           base_url="http://localhost:11434/v1", use_cache=False)
+check("call_json: OpenAI 호환 기본 모델 404 → /models 자동 선택 후 JSON 응답 성공 · meta.model 갱신",
+      _out_oc == {"a": 2} and _meta_oc["model"] == "gpt-4o" and _meta_oc["provider"] == "openai"
+      and _post_oc.call_count == 2 and _get_oc.call_count == 1
+      and _post_oc.call_args_list[0].kwargs["json"]["model"] == "gpt-4o-mini"
+      and _post_oc.call_args_list[1].kwargs["json"]["model"] == "gpt-4o",
+      (_out_oc, _meta_oc, _post_oc.call_count))
+
+llm_mod.AUTO_MODEL_CACHE.clear()
+llm_mod.AUTO_MODEL_CACHE.update(_saved_auto_cache)
+
 # ---------------------------------------------------------------- 11. 日本語(ja)
 section("11. 日本語(ja) 切り替え — プリセット・ルール・仮説・Q&A・プロンプト")
 r_nv_ja = core.run_judgement(nv, allow_network=False, lang="ja")
