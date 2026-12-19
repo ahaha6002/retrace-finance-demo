@@ -1610,7 +1610,14 @@ check("앱 문구 T: ko 값에 가나·한자 혼입 없음 · ja 값에 한글 
       and all(not any("가" <= ch <= "힣" for ch in v) for v in _T2["ja"].values()),
       [k for k, v in _T2["ko"].items() if any(("ぁ" <= ch <= "ヶ") or ("一" <= ch <= "龥") for ch in v)]
       + [k for k, v in _T2["ja"].items() if any("가" <= ch <= "힣" for ch in v)])
-check("앱 DOC_TEXT: ko 에 가나·한자 혼입 없음 · ja 에 한글 혼입 없음",
+check("앱 문구 T: no_link_help 도움말(ko/ja) 문구 확인",
+      _T2["ko"].get("no_link_help") == "주가 데이터를 바탕으로 앱이 직접 계산한 수치(상대분해·거래량 등)이므로 외부 기사 URL이 없습니다."
+      and _T2["ja"].get("no_link_help") == "株価データをもとにアプリが直接計算した数値（相対分解・出来高など）のため、外部記事のURLはありません。",
+      (_T2["ko"].get("no_link_help"), _T2["ja"].get("no_link_help")))
+check("앱 문서: 링크 없음 캡션에 help=tr(lang, 'no_link_help') 전달(카드·근거 일람)",
+      app_src.count('help=tr(lang, "no_link_help")') >= 2
+      and 'st.caption(f"- {txt} {tr(lang, \'no_link\')}",' in app_src)
+check("앱 DOC_TEXT: ko 에 가나·한자 혼입 없음 · ja 에 한글 혼입 없음", 
       _DOC2 is not None
       and not any(("ぁ" <= ch <= "ヶ") or ("一" <= ch <= "龥") for ch in _DOC2["ko"])
       and not any("가" <= ch <= "힣" for ch in _DOC2["ja"]))
@@ -1672,6 +1679,10 @@ if "--fast" not in sys.argv:
               and any(m.value.startswith("- [E5] 2025-01-27 · 당일 시장 내부") and "http" not in m.value
                       for m in at.markdown),
               [m.value[:110] for m in at.markdown if m.value.startswith("- [[E6") or m.value.startswith("- [E5")][:2])
+        check("앱 카드 인용 근거의 링크 없음(E5) 캡션에 no_link_help 툴팁(help)",
+              any("- E5 ·" in c.value and "(링크 없음)" in c.value
+                  and c.proto.help == _T2["ko"]["no_link_help"] for c in at.caption),
+              [(c.value[:50], c.proto.help[:30]) for c in at.caption if "링크 없음" in c.value][:3])
         check("케이스북 저장 버튼이 화면에 없음",
               not any("케이스로 저장" in b.label for b in at.button)
               and not any("저장했습니다" in s.value for s in at.success),
@@ -1708,6 +1719,10 @@ if "--fast" not in sys.argv:
         check("ja 지표 라벨 (市場要因/業種要因/企業固有)",
               {"市場要因", "業種要因", "企業固有"} <= set(jlabels), list(jlabels))
         check("ja 수집 근거 지표 7件", jlabels.get("収集根拠") == "7件", jlabels)
+        check("ja 카드 인용 근거의 링크 없음(E5) 캡션에 no_link_help 툴팁(help)",
+              any("- E5 ·" in c.value and "（リンクなし）" in c.value
+                  and c.proto.help == _T2["ja"]["no_link_help"] for c in at_ja.caption),
+              [(c.value[:50], c.proto.help[:30]) for c in at_ja.caption if "リンクなし" in c.value][:3])
         check("ja 카드 본문이 일본어", any("引き金" in m.value for m in at_ja.markdown))
         check("ja 화면에 한국어 제목이 남지 않음",
               not any("원인 후보" in m.value for m in at_ja.markdown))
@@ -2211,6 +2226,11 @@ if "--fast" not in sys.argv:
             return _at
 
         at_amd = _cus_app()
+        check("18-0 AMD 카드 인용 근거의 링크 없음(M1) 캡션에 no_link_help 툴팁(help) — ko",
+              len(at_amd.exception) == 0
+              and any("- M1 ·" in c.value and "(링크 없음)" in c.value
+                      and c.proto.help == _T2["ko"]["no_link_help"] for c in at_amd.caption),
+              [(c.value[:50], c.proto.help[:30]) for c in at_amd.caption if "M1" in c.value][:3])
         check("18-1 AMD(뉴스 0건·시장 주도) 화면 예외 0 · 보도 0건 안내가 레일·일람·Search Log 3곳에 표시(ko)",
               len(at_amd.exception) == 0
               and sum("오프라인(데모) 모드에서는 보도를 수집하지 않습니다" in c.value
@@ -2229,6 +2249,11 @@ if "--fast" not in sys.argv:
               [m.value[:120] for m in at_amd.markdown if "기간 전체" in m.value][:1])
 
         at_amd_ja = _cus_app(ui_lang="日本語")
+        check("18-2b AMD 카드 인용 근거의 링크 없음(M1) 캡션에 no_link_help 툴팁(help) — ja",
+              len(at_amd_ja.exception) == 0
+              and any("- M1 ·" in c.value and "（リンクなし）" in c.value
+                      and c.proto.help == _T2["ja"]["no_link_help"] for c in at_amd_ja.caption),
+              [(c.value[:50], c.proto.help[:30]) for c in at_amd_ja.caption if "M1" in c.value][:3])
         check("18-3 ja AMD 화면 예외 0 · 報道0件 안내 3곳 표시(公式開示EDGARは確認済み)",
               len(at_amd_ja.exception) == 0
               and sum("オフライン（デモ）モードでは報道を収集しません（公式開示EDGARは確認済み）" in c.value

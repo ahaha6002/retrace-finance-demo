@@ -150,6 +150,7 @@ T: dict[str, dict[str, str]] = {
         "evidence_all": "근거 전체 ({n}건) — 본문 요약과 원문 링크",
         "no_link_calc": "(링크 없음 · 계산값)",
         "no_link": "(링크 없음)",
+        "no_link_help": "주가 데이터를 바탕으로 앱이 직접 계산한 수치(상대분해·거래량 등)이므로 외부 기사 URL이 없습니다.",
         "section_causes": "#### 원인 후보 — 인과 가능성 × 근거 유형",
         "link_reason_label": "🔗 인과의 연결 포인트",
         "flow_section": "#### 📅 기간의 흐름 — 최대 변동일 전후 차트×근거",
@@ -319,6 +320,7 @@ T: dict[str, dict[str, str]] = {
         "evidence_all": "根拠一覧（{n}件）— 本文要約と原文リンク",
         "no_link_calc": "（リンクなし・計算値）",
         "no_link": "（リンクなし）",
+        "no_link_help": "株価データをもとにアプリが直接計算した数値（相対分解・出来高など）のため、外部記事のURLはありません。",
         "section_causes": "#### 原因候補 — 因果の可能性 × 根拠の種類",
         "link_reason_label": "🔗 因果のつながり",
         "flow_section": "#### 📅 期間の流れ — 最大変動日の前後のチャート×根拠",
@@ -1084,8 +1086,8 @@ with st.expander(tr(lang, "evidence_all", n=len(a.items)), expanded=False):
         if e.get("url"):
             st.markdown(f"　[{e_title}]({e['url']})")
         else:
-            st.markdown(f"　{e_title}　<span style='color:gray;font-size:0.8rem'>{tr(lang, 'no_link_calc')}</span>",
-                        unsafe_allow_html=True)
+            st.caption(f"　{e_title}　{tr(lang, 'no_link_calc')}",
+                       help=tr(lang, "no_link_help"))
         st.caption(f"　　{core.ev_field(e, 'snippet', lang)[:320]}")
 
 # ---------------------------------------------------------------- 판정 카드
@@ -1120,8 +1122,11 @@ for col, tier in zip(cols, ("high", "mid", "low")):
                         continue
                     txt = (f"{eid} · {e['date']} · {core.type_label(e['type'], lang)} · "
                            f"{core.ev_field(e, 'publisher', lang)} — {core.ev_field(e, 'title', lang)}")
-                    st.markdown(f"- [{txt}]({e['url']})" if e.get("url")
-                                else f"- {txt} {tr(lang, 'no_link')}")
+                    if e.get("url"):
+                        st.markdown(f"- [{txt}]({e['url']})")
+                    else:
+                        st.caption(f"- {txt} {tr(lang, 'no_link')}",
+                                   help=tr(lang, "no_link_help"))
                 if card["rule_tier"] != card["llm_tier"]:
                     st.caption(tr(lang, "rule_cap", a=core.TIER_LABEL[card["llm_tier"]],
                                   b=core.TIER_LABEL[card["tier"]]))
