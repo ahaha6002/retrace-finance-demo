@@ -55,16 +55,23 @@ def window_stats(df: pd.DataFrame, bench: pd.DataFrame | None,
         "min_run": round(float(rets.min()), 2),
     }
     if bench is not None and big_day in bench.index:
-        out["bench_big_ret"] = round(float(bench.loc[big_day, "ret"]), 2)
+        b_ret = bench.loc[big_day, "ret"]
+        if pd.notna(b_ret):
+            out["bench_big_ret"] = round(float(b_ret), 2)
         b_first = bench.loc[bench.index < sub.index[0], "Close"]
-        if len(b_first):
-            out["bench_window_return"] = round(float((float(bench.loc[sub.index[0]:sub.index[-1], "Close"].iloc[-1]) / float(b_first.iloc[-1]) - 1) * 100), 2)
-        out["excess_on_big_day"] = round(out["big_ret"] - out["bench_big_ret"], 2)
+        b_slice = bench.loc[sub.index[0]:sub.index[-1], "Close"]
+        if len(b_first) and len(b_slice):
+            out["bench_window_return"] = round(float((float(b_slice.iloc[-1]) / float(b_first.iloc[-1]) - 1) * 100), 2)
+        if "bench_big_ret" in out:
+            out["excess_on_big_day"] = round(out["big_ret"] - out["bench_big_ret"], 2)
     if sector is not None and big_day in sector.index:
         s_first = sector.loc[sector.index < sub.index[0], "Close"]
-        out["sector_big_ret"] = round(float(sector.loc[big_day, "ret"]), 2)
-        if len(s_first):
-            out["sector_window_return"] = round(float((float(sector.loc[sub.index[0]:sub.index[-1], "Close"].iloc[-1]) / float(s_first.iloc[-1]) - 1) * 100), 2)
+        s_ret = sector.loc[big_day, "ret"]
+        s_slice = sector.loc[sub.index[0]:sub.index[-1], "Close"]
+        if pd.notna(s_ret):
+            out["sector_big_ret"] = round(float(s_ret), 2)
+        if len(s_first) and len(s_slice):
+            out["sector_window_return"] = round(float((float(s_slice.iloc[-1]) / float(s_first.iloc[-1]) - 1) * 100), 2)
     return out
 
 
@@ -124,7 +131,7 @@ def estimate_betas(stock: pd.DataFrame, market: pd.DataFrame, sector: pd.DataFra
 def decompose(stock: pd.DataFrame, market: pd.DataFrame, sector: pd.DataFrame | None,
               betas: dict, start: str, end: str) -> dict:
     """구간의 일별 기여도를 계산해 합산한다. 및 최대 변동일 하루 분해."""
-    if not betas.get("beta_mkt"):
+    if betas.get("beta_mkt") is None:
         return {}
     idx = stock.loc[start:end].index
     if sector is None:
@@ -194,12 +201,14 @@ def event_pins(df: pd.DataFrame, start: str, end: str, pad: int = 15) -> list[di
     for d, row in sub.iterrows():
         ds = d.strftime("%Y-%m-%d")
         reasons = []
-        if abs(row["ret"]) >= 5:
-            reasons.append(f"{row['ret']:+.1f}%")
-        if row["vol20"] and row["Volume"] / row["vol20"] >= 2:
+        ret_v = row["ret"]
+        if pd.notna(ret_v) and abs(ret_v) >= 5:
+            reasons.append(f"{ret_v:+.1f}%")
+        if pd.notna(row["vol20"]) and row["vol20"] > 0 and row["Volume"] / row["vol20"] >= 2:
             reasons.append(f"거래량 {row['Volume'] / row['vol20']:.1f}배")
-        if prev_close.loc[d] and abs(row["Open"] / prev_close.loc[d] - 1) >= 0.01:
+        if pd.notna(prev_close.loc[d]) and prev_close.loc[d] > 0 and abs(row["Open"] / prev_close.loc[d] - 1) >= 0.01:
             reasons.append("갭")
         if reasons:
-            pins.append({"date": ds, "ret": round(float(row["ret"]), 2), "label": " · ".join(reasons)})
+            ret_out = round(float(ret_v), 2) if pd.notna(ret_v) else None
+            pins.append({"date": ds, "ret": ret_out, "label": " · ".join(reasons)})
     return pins

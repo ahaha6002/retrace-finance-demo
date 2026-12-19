@@ -1,4 +1,4 @@
-"""Retrace — 과거의 값動きを根拠で読み解く（금융인공지능실무 5분 데모 앱）
+"""Retrace — 과거의 값 움직임을 근거로 읽어 내는（금융인공지능실무 5분 데모 앱）
 
 실행:  streamlit run app.py
 
@@ -26,7 +26,7 @@ import core
 import llm as llm_mod
 import sources
 
-st.set_page_config(page_title="Retrace — 근거로 읽는 値の理由 / 根拠で読む値動きの理由",
+st.set_page_config(page_title="Retrace — 근거로 읽는 주가 변동의 이유 / 根拠で読む値動きの理由",
                    page_icon="📈", layout="wide")
 
 VIEW_PAD_DAYS = 90
@@ -52,7 +52,7 @@ TIER_BADGE = {"high": "🔴 High", "mid": "🟠 Mid", "low": "⚪ Low"}
 # ---------------------------------------------------------------- 문구(ko / ja)
 T: dict[str, dict[str, str]] = {
     "ko": {
-        "sidebar_tagline": "과거의 값動き을, 그 구간에 실제로 있었던 근거로 읽는다",
+        "sidebar_tagline": "과거의 값 움직임을, 그 구간에 실제로 있었던 근거로 읽는다",
         "mode_label": "데이터 모드",
         "mode_demo": "데모 (캐시·오프라인)",
         "mode_live": "라이브 수집",
@@ -144,6 +144,8 @@ T: dict[str, dict[str, str]] = {
         "disc_expander": "공시 확인의 근거 (검색 범위)",
         "disc_expander_caption": "'없음'도 결론입니다. 무엇을 조회했는지는 아래 Search Log 에 그대로 남습니다.",
         "beta_warn": "β 추정 데이터가 부족해 분해는 참고값입니다(상장 직후·저유동성 종목에서 흔함).",
+        "beta_unavailable": "β 추정에 필요한 거래일이 부족해 상대분해를 계산하지 못했습니다(상장 직후·기간이 데이터 맨 앞부분인 경우 등). 시장·업종·기업고유 지표는 표시하지 않습니다.",
+        "ticker_empty": "종목 코드를 입력해 주세요.",
         "facts_title": "**✅ 근거 사실** — 자료 본문·계산값 그대로 (AI 문장 아님)",
         "evidence_all": "근거 전체 ({n}건) — 본문 요약과 원문 링크",
         "no_link_calc": "(링크 없음 · 계산값)",
@@ -311,6 +313,8 @@ T: dict[str, dict[str, str]] = {
         "disc_expander": "開示確認の根拠（検索範囲）",
         "disc_expander_caption": "「なし」も結論です。何を照会したかは下の Search Log にそのまま残ります。",
         "beta_warn": "β推定のデータが不足しているため、分解は参考値です（上場直後・低流動性の銘柄でよくあります）。",
+        "beta_unavailable": "β推定に必要な営業日が不足しているため、相対分解を計算できませんでした（上場直後・期間がデータの先頭部分の場合など）。市場・業種・企業固有の指標は表示しません。",
+        "ticker_empty": "銘柄コードを入力してください。",
         "facts_title": "**✅ 根拠事実** — 資料本文・計算値そのまま（AIの文章ではない）",
         "evidence_all": "根拠一覧（{n}件）— 本文要約と原文リンク",
         "no_link_calc": "（リンクなし・計算値）",
@@ -394,6 +398,29 @@ def tr(lang: str, key: str, **kw) -> str:
     return s.format(**kw) if kw else s
 
 
+def localize_error(msg: str, lang: str) -> str:
+    """예외 메시지(라이브 수집 실패·구간 오류 등)의 알려진 문구를 일본어로 바꿔 준다."""
+    s = str(msg)
+    if lang != "ja":
+        return s
+    for ko, ja in (
+        ("캐시 없음(오프라인 모드)", "キャッシュなし（オフラインモード）"),
+        ("yfinance 0건(티커 확인)", "yfinance 0件（ティッカー確認）"),
+        ("yfinance 오류", "yfinance エラー"),
+        ("거래일이 2일 미만입니다. 구간을 넓혀 주세요.",
+         "取引日が2日未満です。期間を広げてください。"),
+        ("구간이 데이터 범위를 벗어났습니다", "期間がデータの範囲外です"),
+    ):
+        s = s.replace(ko, ja)
+    return s
+
+
+MODE_LABEL = {
+    "ko": {"llm": "LLM", "cached": "사전 생성", "rules": "규칙"},
+    "ja": {"llm": "LLM", "cached": "事前生成", "rules": "ルール"},
+}
+
+
 # ---------------------------------------------------------------- 판정 방식 상태 표시
 STATUS_ERROR_MAX = 160
 
@@ -470,12 +497,14 @@ DOC_TEXT = {
 **세 가지 공시 상태** — 확인됨 / 해당 기간 공시 없음(Absence of Proof) / 판정 보류.
 조회 범위·건수·실패 이유는 Search Log 에 그대로 남습니다.
 
-**하지 않는 것** — 예측, 매매 추천, 목표주가, 인과의 증명, 분足·실시간, 유료 뉴스 재배포.
+**하지 않는 것** — 예측, 매매 추천, 목표주가, 인과의 증명, 분봉·실시간, 유료 뉴스 재배포.
 
 **추가 표시** — ① 원인 카드의 🔗 인과의 연결 포인트(근거 → 값변동 경로를 1~2문장으로): 근거에 없는 수치·구간 밖 날짜는 검증에서 표시를 거릅니다.
 ② 📅 기간의 흐름(최대 변동일 전 → 당일 → 후): 가격·거래량·상대분해 계산값과 그날의 공시·보도만 시간순으로 맞춘 시계열이며, 근거가 없는 날은 '기록된 자료 없음'으로 표시합니다.
+③ Q&A의 기간 전체 상대분해 읽기: 뉴스가 0건이거나 적어도 기간 전체 분해에서 시장·업종 요인이 주도하면 그 숫자와 함께 해석을 붙입니다.
+④ 보도 0건 안내: GDELT(무료 보도 API) 특성상 보도를 가져오지 못한 경우 근거 레일·Search Log 에 그 사실과 공시(EDGAR) 확인 상태를 한 줄로 표시합니다.
 
-**한계** — 일봉만 사용. 보도는 GDELT 기준이라網羅가 아니고 한국어·일본어는 얇습니다. 공시 본문 이해는 얕습니다.
+**한계** — 일봉만 사용. 보도는 GDELT 기준이라 모든 기사를 망라하지 않으며 한국어·일본어는 얇습니다. 공시 본문 이해는 얕습니다.
 상장 직후·저유동성 종목은 분해가 불안정합니다. **모르면 '없음' 또는 '보류'라고 씁니다.**
 
 **데이터** — yfinance(가격·지수·ETF, 키 불필요) · SEC EDGAR submissions(공시, User-Agent 필요) ·
@@ -500,6 +529,8 @@ GDELT DOC 2.0(보도, 5초당 1회 제한 → 재시도·캐시). LLM 은 Gemini
 
 **追加表示** — ① 原因カードの 🔗 因果のつながり（根拠 → 値動きの経路を1〜2文で）：根拠にない数値・期間外の日付は検証で表示を止めます。
 ② 📅 期間の流れ（最大変動日の前 → 当日 → 後）：価格・出来高・相対分解の計算値とその日の開示・報道だけを時系列で合わせたもので、根拠のない日は「記録された資料なし」と表示します。
+③ Q&Aの期間全体相対分解の読み：ニュースが0件・乏しくても、期間全体の分解で市場・業種要因が主導していれば数字とともに解釈を添えます。
+④ 報道0件の案内：GDELT（無料の報道API）の仕様で報道を取得できなかった場合、その事実と開示（EDGAR）の確認状態を根拠レール・Search Log に1行で表示します。
 
 **限界** — 日足のみ使用。報道は GDELT 基準で網羅ではなく、韓国語・日本語は薄いです。開示本文の理解は浅いです。
 上場直後・低流動性の銘柄は分解が不安定です。**わからなければ「なし」または「保留」と書きます。**
@@ -581,6 +612,10 @@ def init_state() -> None:
     if pending:
         for k, v in pending.items():
             ss[k] = v
+        if "win0" in pending or "win1" in pending:
+            # 새 구간을 위젯 생성 전에 넣었으니 날짜 입력칸(폼)도 그 값으로 다시 그리게 비운다
+            ss.pop("form_d0", None)
+            ss.pop("form_d1", None)
     # --- 가드: 옛 탭이 남긴 표시 라벨·예상 밖 값이 세션에 있어도 여기서 정규화해 절대 죽지 않는다
     ss.setdefault("preset_sel", "NVDA_2025-01")
     ss["preset_sel"] = normalize_preset_sel(ss.get("preset_sel"))
@@ -778,11 +813,19 @@ llm_enabled = bool(SS.get("llm_enabled", True))
 effective_provider = provider if llm_enabled else None
 effective_key = key if llm_enabled else ""
 
+# 입력값 정규화 — 앞뒤 공백·소문자 티커가 캐시 파일 이름과 어긋나지 않도록
+ticker = (ticker or "").strip().upper()
+market = (market or "").strip()
+sector = (sector or "").strip()
+if not ticker:
+    st.error(tr(lang, "ticker_empty"))
+    st.stop()
+
 # ---------------------------------------------------------------- 가격
 try:
-    prices = cached_prices(ticker.upper(), allow_net)
+    prices = cached_prices(ticker, allow_net)
 except Exception as exc:
-    st.error(tr(lang, "price_error", exc=exc))
+    st.error(tr(lang, "price_error", exc=localize_error(exc, lang)))
     st.info(tr(lang, "price_info"))
     st.stop()
 
@@ -822,7 +865,7 @@ except Exception:
     sec_df = None
 
 st.markdown(
-    f"### {ticker.upper()}　{w0} 〜 {w1}　"
+    f"### {ticker}　{w0} 〜 {w1}　"
     f"<span style='font-size:0.8rem;color:gray'>{tr(lang, 'header_hint')}</span>",
     unsafe_allow_html=True)
 
@@ -831,7 +874,7 @@ left, right = st.columns([2.0, 1.0], gap="medium")
 with left:
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.76, 0.24],
                         vertical_spacing=0.04)
-    fig.add_trace(go.Scatter(x=view.index, y=view.Close, name=ticker.upper(),
+    fig.add_trace(go.Scatter(x=view.index, y=view.Close, name=ticker,
                              mode="lines+markers",
                              line=dict(width=2.4, color="#2b6cb0"),
                              marker=dict(size=5, opacity=0.02, color="#2b6cb0"),
@@ -873,6 +916,7 @@ if nd0 and nd1 and nd0 < nd1:
         SS["_last_sel"] = sig
         if sig != (w0, w1):
             SS["win0"], SS["win1"] = nd0, nd1
+            SS["_pending"] = {"win0": nd0, "win1": nd1}
             SS["slider_win"] = sig
             SS.pop("hypo_result", None)
             st.rerun()
@@ -886,6 +930,7 @@ try:
                             key="slider_win", format_func=lambda d: d.strftime("%Y-%m-%d"))
     if isinstance(pair, tuple) and len(pair) == 2 and pair != (w0, w1):
         SS["win0"], SS["win1"] = pair
+        SS["_pending"] = {"win0": pair[0], "win1": pair[1]}
         SS.pop("hypo_result", None)
         st.rerun()
 except Exception as exc:
@@ -895,11 +940,13 @@ except Exception as exc:
 # ---------------------------------------------------------------- 분석
 try:
     with st.spinner(tr(lang, "spinner")):
-        a = cached_analysis(ticker.upper(), str(w0), str(w1), market, sector, allow_net)
+        a = cached_analysis(ticker, str(w0), str(w1), market, sector, allow_net)
 except Exception as exc:
-    st.error(tr(lang, "analysis_error", exc=exc))
+    st.error(tr(lang, "analysis_error", exc=localize_error(exc, lang)))
     st.stop()
 by = a.by_id()
+# 報道（GDELT）が0件のときの1行案内（根拠レール・根拠一覧・Search Log に出す）
+news_notice = core.news_absence_notice(a, lang)
 
 health = None
 if allow_net:
@@ -923,6 +970,8 @@ with right:
     with st.container(height=452, border=True):
         st.markdown(tr(lang, "rail_title", n=len(a.items)))
         st.caption(tr(lang, "rail_caption"))
+        if news_notice:
+            st.caption(news_notice)
         for e in a.items:
             st.markdown(f"<span style='font-size:0.76rem;color:gray'>"
                         f"{TYPE_BADGE[lang][e['type']]} · {ORIGIN_LABEL[lang].get(e.get('origin'), '')}</span>",
@@ -937,16 +986,23 @@ with right:
 big_day = a.stats.get("big_day") or a.focus_day
 st.caption(tr(lang, "summary_line", start=a.start, end=a.end, focus=a.focus_day,
               est=core.localize_est(a.decomp.get("est_window", "—"), lang),
-              mode=res["meta"]["mode"]))
-st.caption(tr(lang, "band_caption", start=a.start, end=a.end, big_day=big_day))
+              mode=MODE_LABEL[lang].get(res["meta"]["mode"], res["meta"]["mode"])))
+dd = a.decomp.get("day") or {}
+sh = a.decomp.get("day_share") or {}
+if dd:
+    st.caption(tr(lang, "band_caption", start=a.start, end=a.end, big_day=big_day))
 
 c0, c1, c2, c3, c4 = st.columns([1.05, 1, 1, 1, 1.25])
 c0.metric(tr(lang, "metric_bigret", big_day=big_day), f"{a.stats['big_ret']:+.2f}%")
-dd = a.decomp.get("day") or {}
-sh = a.decomp.get("day_share") or {}
-c1.metric(tr(lang, "metric_mkt"), f"{dd.get('mkt', 0):+.1f}pt", f"{sh.get('mkt', 0) * 100:.0f}%")
-c2.metric(tr(lang, "metric_sec"), f"{dd.get('sec', 0):+.1f}pt", f"{sh.get('sec', 0) * 100:.0f}%")
-c3.metric(tr(lang, "metric_spec"), f"{dd.get('specific', 0):+.1f}pt", f"{sh.get('specific', 0) * 100:.0f}%")
+if dd:
+    c1.metric(tr(lang, "metric_mkt"), f"{dd.get('mkt', 0):+.1f}pt", f"{sh.get('mkt', 0) * 100:.0f}%")
+    c2.metric(tr(lang, "metric_sec"), f"{dd.get('sec', 0):+.1f}pt", f"{sh.get('sec', 0) * 100:.0f}%")
+    c3.metric(tr(lang, "metric_spec"), f"{dd.get('specific', 0):+.1f}pt", f"{sh.get('specific', 0) * 100:.0f}%")
+else:
+    # β 추정 데이터 부족으로 분해가 계산되지 않을 때 — 0pt 인 것처럼 보이지 않게 '—'
+    c1.metric(tr(lang, "metric_mkt"), "—")
+    c2.metric(tr(lang, "metric_sec"), "—")
+    c3.metric(tr(lang, "metric_spec"), "—")
 icon, disc_key = DISC_STYLE_KEY.get(a.disclosure_state, ("⚪", "disc_pending"))
 c4.markdown(f"**{tr(lang, 'metric_disc')}**<br>{icon} {tr(lang, disc_key)}", unsafe_allow_html=True)
 with st.expander(tr(lang, "disc_expander"), expanded=False):
@@ -954,7 +1010,9 @@ with st.expander(tr(lang, "disc_expander"), expanded=False):
     st.markdown(f"**{core.disclosure_label(a.disclosure_state, lang)}** — {note}")
     st.caption(tr(lang, "disc_expander_caption"))
 
-if not a.decomp.get("reliable", True):
+if not a.decomp:
+    st.warning(tr(lang, "beta_unavailable"))
+elif not a.decomp.get("reliable", True):
     st.warning(tr(lang, "beta_warn"))
 if a.abstain and a.abstain.get("kind") == "market_explains":
     ab_text = (a.abstain.get("text_ja") or a.abstain["text"]) if lang == "ja" else a.abstain["text"]
@@ -1017,6 +1075,8 @@ if facts:
                         unsafe_allow_html=True)
 
 with st.expander(tr(lang, "evidence_all", n=len(a.items)), expanded=False):
+    if news_notice:
+        st.caption(news_notice)
     for e in a.items:
         st.markdown(f"{TYPE_BADGE[lang][e['type']]} **{e['id']}** · {e['date']} · "
                     f"{core.ev_field(e, 'publisher', lang) or '—'} · _{ORIGIN_LABEL[lang].get(e.get('origin'), '')}_")
@@ -1102,6 +1162,8 @@ with st.expander(tr(lang, "verify_detail"), expanded=False):
 
 with st.expander(tr(lang, "searchlog_expander", n=len(a.logs)), expanded=False):
     st.caption(tr(lang, "searchlog_caption"))
+    if news_notice:
+        st.caption(news_notice)
     log_rows = []
     for l in a.logs:
         d = l.dict()

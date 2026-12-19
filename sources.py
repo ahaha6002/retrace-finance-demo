@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -50,6 +51,11 @@ class LogEntry:
     # 일본어 화면용 표시 문장(있으면 이쪽을 보여 준다. 없으면 기존 필드 그대로)
     note_ja: str = ""
     query_ja: str = ""
+
+    def __post_init__(self) -> None:
+        # 생성 시각을 한 번만 찍어 둔다(화면을 다시 그릴 때마다 시각이 바뀌지 않도록)
+        if not self.at:
+            self.at = now_iso()
 
     def dict(self) -> dict:
         d = asdict(self)
@@ -340,8 +346,9 @@ def gdelt_articles(query: str, start: str, end: str, allow_network: bool = True,
     path = _gdelt_cache_path(query, start, end)
     sdt = datetime.strptime(start, "%Y-%m-%d").strftime("%Y%m%d000000")
     edt = datetime.strptime(end, "%Y-%m-%d").strftime("%Y%m%d235959")
+    # 검색어의 따옴표·공백을 URL 인코딩해 보낸다(GDELT는 "회사명" 구문 검색을 받는다)
     api = ("https://api.gdeltproject.org/api/v2/doc/doc?query="
-           f"{query}&mode=artlist&format=json&maxrecords={maxrecords}"
+           f"{quote(query, safe='')}&mode=artlist&format=json&maxrecords={maxrecords}"
            f"&startdatetime={sdt}&enddatetime={edt}")
     log = LogEntry(source="GDELT", query=f"{query} · {start}~{end}",
                    status="skipped", url=api)
@@ -373,6 +380,14 @@ def gdelt_articles(query: str, start: str, end: str, allow_network: bool = True,
             last_err = f"접속 실패 {type(exc).__name__}"
             last_err_ja = f"接続失敗 {type(exc).__name__}"
             continue
+        if r.status_code == 200 and not (r.text or "").strip():
+            # 200 + 빈 본문 = 해당 조건의 기사 0건(오류가 아니다)
+            path.write_text(json.dumps({"articles": []}), encoding="utf-8")
+            log.status = "empty"
+            log.n = 0
+            log.note = "0건" + (f" / 재시도 {attempt}회" if attempt else "")
+            log.note_ja = "0件" + (f" / リトライ {attempt}回" if attempt else "")
+            return [], log
         if r.status_code == 200 and r.text.strip().startswith("{"):
             try:
                 data = r.json()

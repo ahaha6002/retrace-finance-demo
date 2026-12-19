@@ -1292,6 +1292,338 @@ check("앱 소스: ko/ja 토글·상태 문구(LLM 사용/LLMを使う · 캐시
           '🔵 판정 방식: 사전 생성 캐시 (preset)', '🔵 判定方式: 事前作成キャッシュ (preset)',
           'LLM 실패 → 자동 폴백', 'LLM失敗 → 自動フォールバック')))
 
+# ---------------------------------------------------------------- 11.10 기간 전체 상대분해 읽기 · 報道0件案内 · 버그 수정
+section("11.10 기간 전체 상대분해 읽기(시장/업종 주도) · 報道0件 안내 · 엣지케이스 수정")
+
+# --- AMD: 프리셋 없음(자동 업종 프록시 SOXX), 뉴스 0건, 기간 전체 상대분해에서 시장 요인이 주도
+_amd_win = amd.decomp.get("window") or {}
+check("AMD 기간 전체 상대분해: 시장 요인이 합계와 같은 방향으로 가장 큼",
+      _amd_win.get("mkt", 0) < 0 and _amd_win.get("total", 0) < 0
+      and abs(_amd_win["mkt"]) > abs(_amd_win["specific"]),
+      _amd_win)
+_amd_read = core._window_decomposition_reading(amd)
+check("_window_decomposition_reading(AMD): driver='mkt' · share≈2.10",
+      _amd_read is not None and _amd_read["driver"] == "mkt"
+      and abs(_amd_read["share"] - abs(_amd_win["mkt"]) / abs(_amd_win["total"])) < 1e-6,
+      _amd_read)
+check("업종 ETF 자동 선택 시 구간 사실(stats)에도 업종 등락률이 들어감(버그 수정)",
+      amd.sector_ticker == "SOXX" and "sector_big_ret" in amd.stats
+      and "sector_window_return" in amd.stats and amd.stats["sector_big_ret"] is not None,
+      (amd.sector_ticker, amd.stats.get("sector_big_ret"), amd.stats.get("sector_window_return")))
+_nv_custom = core.build_analysis("NVDA", "2025-01-15", "2025-02-07", allow_network=False)
+check("프리셋 없는 NVDA 구간도 자동 업종 SOXX 로드 후 sector_big_ret=-7.84 가 stats 에 있음",
+      _nv_custom.sector_ticker == "SOXX"
+      and abs(float(_nv_custom.stats.get("sector_big_ret", 0)) + 7.84) < 0.01
+      and "sector_window_return" in _nv_custom.stats,
+      (_nv_custom.sector_ticker, _nv_custom.stats.get("sector_big_ret")))
+
+q_amd_cause = core.run_qa("왜 계속 내리나요", amd, lang="ko")
+_amd_ans = q_amd_cause.get("answer", "")
+check("ko AMD 원인 질문 → 기간 전체 상대분해 숫자와 '시장 전체에 끌려갔을 가능성' 해석",
+      q_amd_cause.get("in_scope") and q_amd_cause.get("kind") == "cause_summary"
+      and "기간 전체 상대분해" in _amd_ans
+      and f"시장 {_amd_win['mkt']:+.1f}pt" in _amd_ans
+      and f"업종 {_amd_win['sec']:+.1f}pt" in _amd_ans
+      and f"기업고유 {_amd_win['specific']:+.1f}pt" in _amd_ans
+      and "시장 요인" in _amd_ans and "기간 합계" in _amd_ans
+      and "숫자의 분해만 보면 개별 뉴스보다 시장 전체의 움직임에 끌려갔을 가능성이 높습니다" in _amd_ans
+      and "M1" in q_amd_cause["evidence_ids"],
+      _amd_ans[:400])
+q_amd_cause_ja = core.run_qa("どうしてこの期間下がり続けているのですか？", amd, lang="ja")
+_amd_ans_ja = q_amd_cause_ja.get("answer", "")
+check("ja AMD 原因質問 → 期間全体の相対分解の数字と「個別ニュースではなく市場全体」の解釈",
+      q_amd_cause_ja.get("in_scope") and q_amd_cause_ja.get("kind") == "cause_summary"
+      and "期間全体の相対分解" in _amd_ans_ja
+      and f"市場 {_amd_win['mkt']:+.1f}pt" in _amd_ans_ja
+      and "個別ニュースではなく市場全体の動きに引っ張られた可能性が高いです" in _amd_ans_ja,
+      _amd_ans_ja[:400])
+check("AMD 규칙 Q&A(ko/ja)에 한·일 언어 혼입 없음",
+      not any("ぁ" <= ch <= "ヶ" for ch in _amd_ans)
+      and not any("가" <= ch <= "힣" for ch in _amd_ans_ja))
+
+# --- 업종 주도(합성): 기간 합계의 80%를 업종이 차지하고 뉴스·공시는 0건
+_sec_led = _replace(nv, items=[], decomp={"day": {"date": "2025-01-27", "total": 5.0, "mkt": 0.5,
+                                                                   "sec": 4.0, "specific": 0.5, "market_ret": 0.5},
+                                  "day_share": {"mkt": 0.1, "sec": 0.8, "specific": 0.1},
+                                  "window": {"total": 5.0, "mkt": 0.5, "sec": 4.0, "specific": 0.4},
+                                  "est_window": "2024-01-24 ~ 2025-01-24 (252거래일)", "sector": True})
+_sec_read = core._window_decomposition_reading(_sec_led)
+check("_window_decomposition_reading(업종 주도): driver='sec' · share=0.8",
+      _sec_read is not None and _sec_read["driver"] == "sec" and abs(_sec_read["share"] - 0.8) < 1e-9,
+      _sec_read)
+_sec_ko = core.run_qa("왜 이 구간 올랐나요?", _sec_led, lang="ko").get("answer", "")
+_sec_ja = core.run_qa("どうしてこの期間上がったのですか？", _sec_led, lang="ja").get("answer", "")
+check("업종 주도·뉴스 0건 ko: 업종 요인 80% 와 '업종 전체의 움직임에 끌려갔을 가능성' + 한계 문장",
+      "업종 요인" in _sec_ko and "80%" in _sec_ko and "+4.0pt" in _sec_ko
+      and "개별 뉴스보다 업종 전체의 움직임에 끌려갔을 가능성이 높습니다" in _sec_ko
+      and "이 구간에서 수집된 공시·보도가 없습니다" in _sec_ko
+      and "단정할 수 있는 원인은 제한됩니다" not in _sec_ko,
+      _sec_ko[:400])
+check("업종 주도·뉴스 0건 ja: 業種要因 80% と「個別ニュースではなく業種全体」の解釈",
+      "業種要因" in _sec_ja and "80%" in _sec_ja
+      and "個別ニュースではなく業種全体の動きに引っ張られた可能性が高いです" in _sec_ja,
+      _sec_ja[:400])
+
+# --- 주도가 아닐 때(기업고유 주도 · 시장이 합계와 반대 방향)는 '끌려갔다'고 말하지 않는다
+check("_window_decomposition_reading: 기업고유 주도(NVDA/TSLA)·시장이 합계와 반대 방향(TSLA 2025-06)은 None",
+      core._window_decomposition_reading(nv) is None
+      and core._window_decomposition_reading(ts) is None
+      and core._window_decomposition_reading(absent) is None,
+      (core._window_decomposition_reading(nv), core._window_decomposition_reading(ts),
+       core._window_decomposition_reading(absent)))
+_nv_cause_ko = core.run_qa("왜 이 구간 계속 올랐나요?", nv)
+check("NVDA 원인 요약에는 '끌려갔을 가능성' 문장이 없고 기간 전체 상대분해 숫자만 있음",
+      "기간 전체 상대분해" in _nv_cause_ko["answer"]
+      and "끌려갔을 가능성" not in _nv_cause_ko["answer"]
+      and "기업고유 -8.8pt" in _nv_cause_ko["answer"],
+      _nv_cause_ko["answer"][:200])
+
+# --- 분해 질문 답변에도 기간 전체 상대분해 한 줄이 붙는다
+check("분해 질문 답변(AMD)에 기간 전체 상대분해 한 줄 포함",
+      "기간 전체 상대분해" in core.run_qa("기업고유 요인은 얼마나 돼?", amd)["answer"]
+      and "시장 전체의 움직임에 끌려갔을 가능성이 높습니다"
+      in core.run_qa("기업고유 요인은 얼마나 돼?", amd)["answer"])
+
+# --- Q&A 프롬프트 강화 (ko/ja) 와 기간 통계 텍스트
+check("QA_PROMPT(ko): 기간 전체 상대분해에서 시장/업종 주도 시 해석 지시 문구 포함",
+      "기간 전체 상대분해" in core.QA_PROMPT
+      and "개별 뉴스가 아니라 시장 전체(또는 업종 전체)의 움직임에 끌려갔을 가능성이 높습니다" in core.QA_PROMPT
+      and "기간 합계·시장/업종/기업고유 pt·비중" in core.QA_PROMPT
+      and "뉴스가 0건이거나 적더라도" in core.QA_PROMPT,
+      core.QA_PROMPT[:200])
+check("QA_PROMPT_JA: 期間全体の相対分解から市場/業種主導を解釈する指示を含む",
+      "期間全体の相対分解" in core.QA_PROMPT_JA
+      and "個別ニュースではなく市場全体（または業種全体）の動きに引っ張られた可能性が高い" in core.QA_PROMPT_JA
+      and "ニュースが0件または乏しくても" in core.QA_PROMPT_JA
+      and "期間合計・市場/業種/企業固有 pt・比率" in core.QA_PROMPT_JA)
+check("_qa_period_stats_text(AMD): 期間全体 상대분해에 시장/업종/기업고유 pt 가 숫자로 들어감",
+      "기간 전체 상대분해" in core._qa_period_stats_text(amd, "ko")
+      and f"시장 {_amd_win['mkt']:+.1f}pt" in core._qa_period_stats_text(amd, "ko")
+      and f"업종 {_amd_win['sec']:+.1f}pt" in core._qa_period_stats_text(amd, "ko")
+      and "期間全体の相対分解" in core._qa_period_stats_text(amd, "ja")
+      and f"市場 {_amd_win['mkt']:+.1f}pt" in core._qa_period_stats_text(amd, "ja"))
+_mock_amd_prompt = MagicMock(return_value=(
+    {"in_scope": True, "answer": "数字の分解からは、個別ニュースではなく市場全体の動きに引っ張られた可能性が高いです。",
+     "evidence_ids": ["M1"]},
+    {"model": "dummy-model", "cached": False, "provider": "gemini"}))
+with patch.object(core.llm_mod, "call_json", _mock_amd_prompt):
+    _r_amd_llm = core.run_qa("この期間なぜ下がった？", amd, provider="gemini", api_key="dummy", lang="ja")
+_p_amd_llm = _mock_amd_prompt.call_args[0][0]
+check("AMD LLM Q&A 프롬프트(ja): 기간 전체 상대분해 수치 + 시장 주도 해석 지시가 함께 전달",
+      _mock_amd_prompt.call_count == 1 and _r_amd_llm.get("mode") == "llm"
+      and "期間全体の相対分解（日次寄与の単純合計）" in _p_amd_llm
+      and f"市場 {_amd_win['mkt']:+.1f}pt" in _p_amd_llm
+      and "個別ニュースではなく市場全体（または業種全体）の動きに引っ張られた可能性が高い" in _p_amd_llm,
+      (_mock_amd_prompt.call_count, _r_amd_llm.get("mode")))
+check("build_prompt: 판정용 프롬프트의 [상대분해] 에도 window(기간 전체 분해)가 포함됨",
+      '"window"' in p_ko and '"window"' in p_ja and '"mkt"' in p_ko)
+
+# --- ② 報道(GDELT) 0件 안내
+import sources as _sources  # noqa: E402
+check("news_absence_notice: 보도가 있는 NVDA 는 빈 문자열(ko/ja)",
+      core.news_absence_notice(nv, "ko") == "" and core.news_absence_notice(nv, "ja") == "")
+_n_ts_ko = core.news_absence_notice(ts, "ko")
+_n_ts_ja = core.news_absence_notice(ts, "ja")
+check("news_absence_notice(TSLA 프리셋·오프라인): 오프라인 안내 + 공시 확인됨(ko/ja)",
+      "오프라인(데모) 모드에서는 보도를 수집하지 않습니다" in _n_ts_ko
+      and "공식 공시 EDGAR는 확인됨" in _n_ts_ko
+      and "オフライン（デモ）モードでは報道を収集しません" in _n_ts_ja
+      and "公式開示EDGARは確認済み" in _n_ts_ja,
+      (_n_ts_ko, _n_ts_ja))
+check("news_absence_notice(공시 0건 구간): '해당 기간 0건으로 확인됨' / '該当期間0件と確認済み'",
+      "해당 기간 0건으로 확인됨" in core.news_absence_notice(absent, "ko")
+      and "該当期間0件と確認済み" in core.news_absence_notice(absent, "ja"))
+
+
+def _with_gdelt_status(a, status):
+    logs = [_sources.LogEntry(source=l.source, query=l.query, status=(status if l.source == "GDELT" else l.status),
+                              n=l.n, note=l.note, url=l.url, at=l.at, note_ja=l.note_ja, query_ja=l.query_ja)
+            for l in a.logs]
+    return _replace(a, logs=logs)
+
+_amd_empty = _with_gdelt_status(amd, "empty")
+_n_amd_ko = core.news_absence_notice(_amd_empty, "ko")
+_n_amd_ja = core.news_absence_notice(_amd_empty, "ja")
+check("news_absence_notice(GDELT empty·공시 확인됨) ko: GDELT 무료 API 특성 + 오래된 기간 안내 1줄",
+      "GDELT(무료 보도 API)의 특성상 오래된 기간이나 일부 종목은 보도를 가져오지 못할 수 있습니다" in _n_amd_ko
+      and "공식 공시 EDGAR는 확인됨" in _n_amd_ko and "\n" not in _n_amd_ko,
+      _n_amd_ko)
+check("news_absence_notice(GDELT empty·공시 확인됨) ja: GDELT仕様の案内 + 公式開示EDGARは確認済み",
+      "GDELT（無料の報道API）の仕様上、古い期間や一部の銘柄では報道を取得できない場合があります" in _n_amd_ja
+      and "公式開示EDGARは確認済み" in _n_amd_ja and "\n" not in _n_amd_ja,
+      _n_amd_ja)
+_amd_err = _with_gdelt_status(amd, "error")
+check("news_absence_notice(GDELT error): 수집 실패 안내 + Search Log 유도(ko/ja)",
+      "보도 수집(GDELT)에 실패" in core.news_absence_notice(_amd_err, "ko")
+      and "Search Log" in core.news_absence_notice(_amd_err, "ko")
+      and "報道の収集（GDELT）に失敗" in core.news_absence_notice(_amd_err, "ja"))
+_amd_pending = _replace(_amd_empty, disclosure_state=core.DISCLOSURE_PENDING)
+check("news_absence_notice(판정 보류 공시): 미확인(판정 보류) 문구",
+      "미확인(판정 보류)" in core.news_absence_notice(_amd_pending, "ko")
+      and "未確認（判定保留）" in core.news_absence_notice(_amd_pending, "ja"))
+check("앱 소스: news_absence_notice 를 근거 레일·근거 일람·Search Log 3곳에서 표시",
+      "news_notice = core.news_absence_notice(a, lang)" in app_src
+      and app_src.count("if news_notice:") >= 3)
+
+# --- β 추정 불가(상대분해 없음) 구간: 0pt 로 보이지 않게 정직하게 처리
+_no_beta = core.build_analysis("NVDA", "2022-01-05", "2022-02-01", allow_network=False)
+check("데이터 초반 구간: β 추정 불가 → decomp={} · 화면은 '—' 안내",
+      _no_beta.decomp == {} and _no_beta.betas.get("beta_mkt") is None,
+      (_no_beta.betas.get("n"), _no_beta.decomp))
+_nb_dec = core.run_qa("기업고유 요인은 얼마나 돼?", _no_beta)
+_nb_dec_ja = core.run_qa("企業固有の要因は？", _no_beta, lang="ja")
+check("분해 질문(β 부족) ko/ja: 0pt 로 답하지 않고 계산 불가를 정직하게 설명",
+      "상대분해를 계산할 수 없습니다" in _nb_dec["answer"] and "+0.0pt" not in _nb_dec["answer"]
+      and "相対分解を計算できません" in _nb_dec_ja["answer"] and "+0.0pt" not in _nb_dec_ja["answer"]
+      and _nb_dec["evidence_ids"] == ["M1"],
+      (_nb_dec["answer"][:120], _nb_dec_ja["answer"][:120]))
+_nb_h_mkt = core.check_hypothesis("시장 전체 때문", _no_beta)
+_nb_h_sec_ja = core.check_hypothesis("半導体業種の連動", _no_beta, lang="ja")
+check("가설 대조(β 부족): '시장 요인 0%뿐'·'업종도 거의 움직이지 않았다'는 잘못된 반증 대신 확인 불가 + 판단 근거 부족",
+      _nb_h_mkt["verdict"] == "판단 근거 부족"
+      and any("β 추정 데이터가 부족" in f for f in _nb_h_mkt["facts"])
+      and "반증" not in " ".join(_nb_h_mkt["facts"])
+      and _nb_h_sec_ja["verdict"] == "판단 근거 부족"
+      and any("β推定のデータが不足" in f for f in _nb_h_sec_ja["facts"])
+      and "反証" not in " ".join(_nb_h_sec_ja["facts"]),
+      (_nb_h_mkt["facts"], _nb_h_sec_ja["facts"]))
+_no_sec = _replace(amd, sector_ticker=None, sector=None,
+                   stats={k: v for k, v in amd.stats.items() if not k.startswith("sector_")},
+                   decomp={**amd.decomp, "sector": False,
+                           "day": {**amd.decomp["day"], "sec": 0.0},
+                           "day_share": {"mkt": 0.3, "sec": 0.0, "specific": 0.7}})
+_h_nosec = core.check_hypothesis("업종 동조", _no_sec)
+check("업종 프록시 데이터가 없을 때: '업종도 거의 움직이지 않았다'는 반증 대신 데이터 없음 안내",
+      _h_nosec["verdict"] == "판단 근거 부족"
+      and any("업종 프록시 데이터가 없어" in f for f in _h_nosec["facts"])
+      and "반증" not in " ".join(_h_nosec["facts"]),
+      _h_nosec["facts"])
+
+# --- 해를 넘기는 구간의 연도 없는 날짜('1月3日') 오탐 수정
+_cc = core.build_analysis("NVDA", "2024-12-20", "2025-01-10", allow_network=False)
+_cc_in = {"high": [{"claim": "1月3日の発表が材料", "evidence_ids": ["M1"], "label": "해석"}],
+          "mid": [], "low": [], "unverified_hypotheses": []}
+_cc_out = {"high": [{"claim": "1月20日の発表が材料", "evidence_ids": ["M1"], "label": "해석"}],
+           "mid": [], "low": [], "unverified_hypotheses": []}
+check("연도 없는 날짜가 해를 넘긴 구간 안(2025-01-03)으로 해석되어 거부되지 않음",
+      core.validate_answer(_cc_in, _cc, lang="ja")["n_rejected"] == 0,
+      core.validate_answer(_cc_in, _cc, lang="ja")["rejected"])
+check("연도 없는 날짜가 구간 밖(1月20日 → 2025-01-20, 10일 뒤)이면 그대로 거부",
+      core.validate_answer(_cc_out, _cc, lang="ja")["n_rejected"] == 1,
+      core.validate_answer(_cc_out, _cc, lang="ja")["rejected"])
+
+# --- 기간의 흐름: 최대 변동일이 첫/마지막 거래일이면 '전'/'후' 0거래일을 0.00% 대신 '—'
+_short_a = core.build_analysis("NVDA", "2025-01-27", "2025-01-28", allow_network=False)
+_fl_first = core.period_flow(_short_a, lang="ko")
+check("기간의 흐름 요약: 최대 변동일이 첫 거래일이면 '최대 변동일 전 —'(0.00% 아님)",
+      "최대 변동일 전 — →" in _fl_first["summary"] and "+0.00%" not in _fl_first["summary"],
+      _fl_first["summary"])
+check("기간의 흐름 후 섹션: 최대 변동일이 첫 거래일이어도 전일 종가(142.62) 기준 비교 문장이 나옴",
+      any("142.62" in l for l in _fl_first["sections"][2]["lines"]),
+      _fl_first["sections"][2]["lines"][:3])
+_fl_last = core.period_flow(core.build_analysis("NVDA", "2025-01-21", "2025-01-27", allow_network=False), lang="ja")
+check("기간の流れ ja 요약: 최대 변동일이 마지막 거래일이면 'その後 —'",
+      "その後 — ・ 期間全体" in _fl_last["summary"] and "+0.00%" not in _fl_last["summary"],
+      _fl_last["summary"])
+
+# --- analysis.window_stats: 시장/업종 데이터에 구간이 없어도 예외 없이 생략
+_empty_bench = nv.market.iloc[0:0]
+_ws = analysis.window_stats(nv.prices, _empty_bench, None, "2025-01-13", "2025-02-07")
+check("window_stats: 벤치 데이터에 구간이 없어도 IndexError 없이 bench 관련 키만 생략",
+      _ws and "bench_big_ret" not in _ws and "bench_window_return" not in _ws
+      and _ws.get("big_day") == "2025-01-27",
+      _ws)
+_partial_bench = nv.market.loc[nv.market.index >= "2025-01-25"]
+_ws2 = analysis.window_stats(nv.prices, _partial_bench, None, "2025-01-13", "2025-02-07")
+check("window_stats: 벤치가 일부 날짜만 있어도(창 수익률 계산 불가 시) 생략하고 big_day 등락은 계산",
+      _ws2.get("big_day") == "2025-01-27" and "bench_window_return" not in _ws2
+      and _ws2.get("bench_big_ret") is not None,
+      _ws2)
+
+# --- 정리: 중복 함수 정의 제거 · LogEntry.at 고정 · news snippet_ja
+_core_src = Path(__file__).with_name("core.py").read_text(encoding="utf-8")
+check("core.py 에 _numbers 정의는 1개만(중복 정의 제거)",
+      _core_src.count("\ndef _numbers(text: str)") == 1)
+_le = _sources.LogEntry(source="x", query="q", status="ok")
+check("LogEntry.at 은 생성 시각으로 고정되어 dict() 재호출에도 같음",
+      bool(_le.at) and _le.dict()["at"] == _le.dict()["at"])
+_ni = core.news_items([{"date": "2025-01-27", "seen": "20250127T120000Z", "title": "T",
+                        "domain": "ex.com", "url": "https://ex.com/a"}], "live", "2025-01-13", "2025-02-07")
+check("뉴스 근거 snippet_ja 에 'GDELT 収集' (일본어 모드 한글 혼입 방지)",
+      "GDELT 収集" in _ni[0]["snippet_ja"] and "수집" not in _ni[0]["snippet_ja"])
+_gdelt_src = Path(__file__).with_name("sources.py").read_text(encoding="utf-8")
+check("sources.py: GDELT 요청 query 를 quote() 로 인코딩 · 200+빈 본문은 0건(empty)로 처리",
+      "quote(query, safe='')" in _gdelt_src and "200 + 빈 본문" in _gdelt_src)
+# GDELT 호출(네트워크는 mock): URL 인코딩 · 캐시 히트 · 200+빈 본문 → empty
+_g_ok = MagicMock()
+_g_ok.status_code = 200
+_g_ok.text = '{"articles":[{"seendate":"20250127T120000Z","title":"T","domain":"ex.com","url":"https://ex.com/a","language":"English"}]}'
+_g_ok.json.return_value = {"articles": [{"seendate": "20250127T120000Z", "title": "T", "domain": "ex.com",
+                                          "url": "https://ex.com/a", "language": "English"}]}
+_g_empty = MagicMock()
+_g_empty.status_code = 200
+_g_empty.text = ""
+with tempfile.TemporaryDirectory() as _td:
+    _old_cache = _sources.CACHE
+    _sources.CACHE = Path(_td)
+    try:
+        with patch("requests.get", return_value=_g_ok) as _gget:
+            _ga, _gl = _sources.gdelt_articles('"NVIDIA" sourcelang:english', "2025-01-13", "2025-01-27", allow_network=True)
+        _gurl = _gget.call_args.args[0]
+        check("gdelt_articles: query=%22NVIDIA%22%20sourcelang%3Aenglish 로 인코딩해 요청 · 1건 수신(ok)",
+              "query=%22NVIDIA%22%20sourcelang%3Aenglish" in _gurl and "&mode=artlist" in _gurl
+              and _gl.status == "ok" and _gl.n == 1 and len(_ga) == 1 and _ga[0]["date"] == "2025-01-27",
+              (_gurl, _gl.status, _gl.n))
+        with patch("requests.get") as _gget2:
+            _ga2, _gl2 = _sources.gdelt_articles('"NVIDIA" sourcelang:english', "2025-01-13", "2025-01-27", allow_network=True)
+        check("gdelt_articles: 두 번째 호출은 캐시 사용(네트워크 호출 없음)", _gl2.status == "cache" and _gget2.call_count == 0
+              and len(_ga2) == 1, (_gl2.status, _gget2.call_count))
+        _sources._gdelt_last = 0.0
+        with patch("requests.get", return_value=_g_empty):
+            _ga3, _gl3 = _sources.gdelt_articles('"NVIDIA" sourcelang:english', "2025-01-14", "2025-01-27", allow_network=True)
+        check("gdelt_articles: 200 + 빈 본문은 오류가 아니라 0건(empty)으로 처리", _gl3.status == "empty" and _gl3.n == 0 and _ga3 == [],
+              (_gl3.status, _gl3.n, _gl3.note))
+    finally:
+        _sources.CACHE = _old_cache
+
+# --- 앱 문구(ko/ja) 대칭·언어 혼입 검사
+import ast as _ast2  # noqa: E402
+_app_tree2 = _ast2.parse(app_src)
+_T2 = None
+_DOC2 = None
+for _n in _app_tree2.body:
+    if isinstance(_n, _ast2.Assign):
+        _nm = getattr(_n.targets[0], "id", "")
+    elif isinstance(_n, _ast2.AnnAssign):
+        _nm = getattr(_n.target, "id", "")
+    else:
+        continue
+    if _nm == "T":
+        _T2 = _ast2.literal_eval(_n.value)
+    elif _nm == "DOC_TEXT":
+        _DOC2 = _ast2.literal_eval(_n.value)
+check("앱 문구 T: ko/ja 키가 완전히 같음",
+      _T2 is not None and set(_T2["ko"]) == set(_T2["ja"]),
+      (sorted(set(_T2["ko"]) - set(_T2["ja"])) if _T2 else None))
+check("앱 문구 T: ko 값에 가나·한자 혼입 없음 · ja 값에 한글 혼입 없음",
+      all(not any(("ぁ" <= ch <= "ヶ") or ("一" <= ch <= "龥") for ch in v) for v in _T2["ko"].values())
+      and all(not any("가" <= ch <= "힣" for ch in v) for v in _T2["ja"].values()),
+      [k for k, v in _T2["ko"].items() if any(("ぁ" <= ch <= "ヶ") or ("一" <= ch <= "龥") for ch in v)]
+      + [k for k, v in _T2["ja"].items() if any("가" <= ch <= "힣" for ch in v)])
+check("앱 DOC_TEXT: ko 에 가나·한자 혼입 없음 · ja 에 한글 혼입 없음",
+      _DOC2 is not None
+      and not any(("ぁ" <= ch <= "ヶ") or ("一" <= ch <= "龥") for ch in _DOC2["ko"])
+      and not any("가" <= ch <= "힣" for ch in _DOC2["ja"]))
+check("앱 소스: 입력값 strip·upper 정규화 · 빈 티커 안내 · localize_error · 모드 라벨",
+      'ticker = (ticker or "").strip().upper()' in app_src
+      and 'market = (market or "").strip()' in app_src
+      and 'sector = (sector or "").strip()' in app_src
+      and "if not ticker:" in app_src and "ticker_empty" in app_src
+      and "def localize_error(" in app_src and "MODE_LABEL" in app_src)
+check("앱 소스: β 추정 불가 시 '—' 지표 + beta_unavailable 경고",
+      "if not a.decomp:" in app_src and "beta_unavailable" in app_src
+      and 'c1.metric(tr(lang, "metric_mkt"), "—")' in app_src)
+
 # ---------------------------------------------------------------- 12. 앱 기동
 if "--fast" not in sys.argv:
     section("12. Streamlit 앱 기동(AppTest 헤드리스)")
@@ -1657,7 +1989,7 @@ if "--fast" not in sys.argv:
         check("16-4 토글 OFF + 사전 생성 답변 끔 → '⚪ 판정 방식: 규칙 (LLM 끔)' · 실제 판정도 rules",
               len(at_tg.exception) == 0
               and "⚪ 판정 방식: 규칙 (LLM 끔)" in _sidebar_md(at_tg)
-              and any("판정 방식 rules" in c.value for c in at_tg.caption),
+              and any("판정 방식 규칙" in c.value for c in at_tg.caption),
               ([m.value[:90] for m in at_tg.sidebar.markdown],
                [c.value[:80] for c in at_tg.caption], [e.value for e in at_tg.exception]))
 
@@ -1684,7 +2016,7 @@ if "--fast" not in sys.argv:
                   and at_llm.session_state["llm_provider"] == "gemini"
                   and "⚪ 판정 방식: 규칙 (LLM 끔)" in _sidebar_md(at_llm)
                   and "LLM 토글이 꺼져 있어" in " ".join(c.value for c in at_llm.sidebar.caption)
-                  and any("판정 방식 rules" in c.value for c in at_llm.caption),
+                  and any("판정 방식 규칙" in c.value for c in at_llm.caption),
                   (_mock_llm.call_count, at_llm.session_state.get("llm_key"),
                    [m.value[:90] for m in at_llm.sidebar.markdown],
                    [c.value[:70] for c in at_llm.sidebar.caption],
@@ -1860,6 +2192,73 @@ if "--fast" not in sys.argv:
                   and at_hint.session_state["llm_test_result"]["ok"] is False,
                   ([e.value for e in at_hint.error], at_hint.session_state.get("llm_test_result"),
                    [e.value for e in at_hint.exception]))
+        # --- 18. 기간 전체 상대분해 Q&A 읽기 · 報道0件 안내 · β 부족 표시(AppTest)
+        section("18. 기간 전체 상대분해 읽기 · 報道0件 안내 · β 부족 표시(AppTest)")
+
+        def _cus_app(**kw):
+            _at = AppTest.from_file("app.py", default_timeout=180)
+            _at.session_state["data_mode"] = "demo"
+            _at.session_state["preset_sel"] = "custom"
+            _at.session_state["_preset_synced"] = "custom"
+            _at.session_state["ticker_custom"] = kw.get("ticker", "AMD")
+            _at.session_state["market_custom"] = "^IXIC"
+            _at.session_state["sector_custom"] = ""
+            _at.session_state["win0"] = kw.get("win0", _dt.date(2026, 10, 1))
+            _at.session_state["win1"] = kw.get("win1", _dt.date(2026, 11, 13))
+            if kw.get("ui_lang"):
+                _at.session_state["ui_lang"] = kw["ui_lang"]
+            _at.run()
+            return _at
+
+        at_amd = _cus_app()
+        check("18-1 AMD(뉴스 0건·시장 주도) 화면 예외 0 · 보도 0건 안내가 레일·일람·Search Log 3곳에 표시(ko)",
+              len(at_amd.exception) == 0
+              and sum("오프라인(데모) 모드에서는 보도를 수집하지 않습니다" in c.value
+                      and "공식 공시 EDGAR는 확인됨" in c.value for c in at_amd.caption) >= 3,
+              ([c.value[:80] for c in at_amd.caption if "보도" in c.value],
+               [e.value for e in at_amd.exception]))
+        at_amd.session_state["_q"] = "왜 계속 내리나요"
+        at_amd.run()
+        next(b for b in at_amd.button if b.label == "묻기").click()
+        at_amd.run()
+        check("18-2 규칙 모드 Q&A(ko): 기간 전체 상대분해 숫자 + '시장 전체에 끌려갔을 가능성' 해석 표시",
+              len(at_amd.exception) == 0
+              and any("기간 전체 상대분해" in m.value
+                      and "숫자의 분해만 보면 개별 뉴스보다 시장 전체의 움직임에 끌려갔을 가능성이 높습니다" in m.value
+                      for m in at_amd.markdown),
+              [m.value[:120] for m in at_amd.markdown if "기간 전체" in m.value][:1])
+
+        at_amd_ja = _cus_app(ui_lang="日本語")
+        check("18-3 ja AMD 화면 예외 0 · 報道0件 안내 3곳 표시(公式開示EDGARは確認済み)",
+              len(at_amd_ja.exception) == 0
+              and sum("オフライン（デモ）モードでは報道を収集しません（公式開示EDGARは確認済み）" in c.value
+                      for c in at_amd_ja.caption) >= 3,
+              [c.value[:80] for c in at_amd_ja.caption if "報道" in c.value])
+        at_amd_ja.session_state["_q"] = "どうしてこの期間下がり続けているのですか？"
+        at_amd_ja.run()
+        next(b for b in at_amd_ja.button if b.label == "質問する").click()
+        at_amd_ja.run()
+        check("18-4 규칙 모드 Q&A(ja): 期間全体の相対分解 + 「個別ニュースではなく市場全体」の解釈",
+              len(at_amd_ja.exception) == 0
+              and any("期間全体の相対分解" in m.value
+                      and "個別ニュースではなく市場全体の動きに引っ張られた可能性が高いです" in m.value
+                      for m in at_amd_ja.markdown),
+              [m.value[:120] for m in at_amd_ja.markdown if "期間全体" in m.value][:1])
+
+        at_nb = _cus_app(ticker="NVDA", win0=_dt.date(2022, 1, 5), win1=_dt.date(2022, 2, 1))
+        _nb_labels = {m.label: m.value for m in at_nb.metric}
+        check("18-5 β 추정 불가 구간: 예외 0 · 분해 지표는 '—' · beta_unavailable 경고 표시",
+              len(at_nb.exception) == 0
+              and _nb_labels.get("시장 요인") == "—" and _nb_labels.get("업종 요인") == "—"
+              and _nb_labels.get("기업 고유") == "—"
+              and any("상대분해를 계산하지 못했습니다" in w.value for w in at_nb.warning),
+              (_nb_labels, [w.value[:70] for w in at_nb.warning]))
+        at_short = _cus_app(ticker="NVDA", win0=_dt.date(2025, 1, 27), win1=_dt.date(2025, 1, 28))
+        check("18-6 2거래일 구간: 예외 0 · 흐름 요약에 '최대 변동일 전 —'(0.00% 아님)",
+              len(at_short.exception) == 0
+              and any("최대 변동일 전 — →" in m.value for m in at_short.markdown),
+              ([m.value[:100] for m in at_short.markdown if "요약" in m.value][:1],
+               [e.value for e in at_short.exception]))
     except Exception as exc:  # AppTest 미지원 환경
         print("SKIP AppTest:", type(exc).__name__, exc)
 

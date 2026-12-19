@@ -431,6 +431,8 @@ def news_items(articles: list[dict], origin: str, start: str, end: str) -> list[
             "title": (a.get("title") or "").strip(),
             "snippet": f"{(a.get('title') or '').strip()} — {a.get('domain','')} "
                        f"(GDELT 수집 {a.get('seen','')})",
+            "snippet_ja": f"{(a.get('title') or '').strip()} — {a.get('domain','')} "
+                          f"(GDELT 収集 {a.get('seen','')})",
             "url": a.get("url", ""), "origin": origin, "categories": set(),
         })
     items.sort(key=lambda x: x["date"])
@@ -601,10 +603,12 @@ def build_analysis(ticker: str, start: str, end: str, market: str = "^IXIC",
                                  n=len(sec_df), note="업종 프록시 ETF",
                                  query_ja=f"{sector} 日次終値", note_ja="業種プロキシETF"))
         except Exception as exc:
+            bad_sector = sector
             sec_df = None
-            logs.append(LogEntry(source="yfinance", query=f"{sector} 일별 종가", status="error",
+            sector = None   # 데이터를 못 읽었으면 업종 없음으로 두고(자동 선택 재시도 가능) 일관되게 처리한다
+            logs.append(LogEntry(source="yfinance", query=f"{bad_sector} 일별 종가", status="error",
                                  note=f"업종 프록시 없음: {type(exc).__name__}",
-                                 query_ja=f"{sector} 日次終値",
+                                 query_ja=f"{bad_sector} 日次終値",
                                  note_ja=f"業種プロキシなし: {type(exc).__name__}"))
 
     # 2) 사실·분해 -------------------------------------------------------
@@ -633,15 +637,22 @@ def build_analysis(ticker: str, start: str, end: str, market: str = "^IXIC",
             try:
                 sec_df = sources.load_prices(guess, allow_network)
                 sector = guess
+                # 업종 ETF를 뒤늦게 붙였으면 구간 사실(업종 등락률)부터 다시 계산한다
+                stats = analysis.window_stats(prices, mkt_df, sec_df, start, end) or stats
                 betas = analysis.estimate_betas(prices, mkt_df, sec_df, asof=stats["start"])
                 decomp = analysis.decompose(prices, mkt_df, sec_df, betas, start, end)
                 if decomp.get("day", {}).get("date"):
                     focus_day = decomp["day"]["date"]
+                for lg in logs:
+                    if lg.source == "로컬계산":
+                        lg.note = f"β 추정 {decomp.get('est_window','불가')}"
+                        lg.note_ja = f"β推定 {localize_est(decomp.get('est_window','불가'), 'ja')}"
                 logs.append(LogEntry(source="yfinance", query=f"{guess} 일별 종가", status="ok",
                                      n=len(sec_df), note=f"업종 프록시 자동 선택 ({yf_sector or ticker})",
                                      query_ja=f"{guess} 日次終値",
                                      note_ja=f"業種プロキシを自動選択 ({yf_sector or ticker})"))
             except Exception:
+                sec_df = None
                 sector = None
 
     items: list[dict] = []
@@ -777,7 +788,7 @@ PROMPT_V2 = """너는 주가 변동 요인을 정리하는 리서처다. 아래 
 5. 날짜는 [분석 구간] 안의 것만 쓴다. 구간 밖 사건을 원인으로 쓰지 마라.
 6. 확실하지 않으면 caveat 에 적는다. 모르면 "없음"이라고 쓴다. 추측으로 채우지 마라.
 7. 매수·매도 추천, 목표주가, 예측은 쓰지 않는다.
-8. 각 카드에는 link_reason 을 1~2문장으로 쓴다 — 인용한 근거가 어떤 경로·논리로 그날의 값動き와
+8. 각 카드에는 link_reason 을 1~2문장으로 쓴다 — 인용한 근거가 어떤 경로·논리로 그날의 값 움직임과
    관련될 수 있는지(예: '공시 내용 → 실적 기대 변화 → 주가 반영'). 근거에 없는 사실·수치·날짜·
    인과를 단정하지 말고, '가능성이 있다' 수준의 경로 설명만 쓴다. 경로를 지지하는 근거가 없으면
    빈 문자열로 둔다.
@@ -852,7 +863,7 @@ def build_prompt(a: Analysis, lang: str = "ko") -> str:
         market=a.market_ticker, sector=a.sector_ticker or ("なし" if ja else "없음"),
         stats=json.dumps({k: v for k, v in a.stats.items()}, ensure_ascii=False),
         decomp=json.dumps({k: v for k, v in (a.decomp or {}).items()
-                           if k in ("day", "day_share", "beta_mkt", "beta_sec", "est_window")},
+                           if k in ("day", "day_share", "window", "beta_mkt", "beta_sec", "est_window")},
                           ensure_ascii=False),
         disclosure_state=disclosure_label(a.disclosure_state, lang),
         disclosure_note=(a.disclosure_note_ja or a.disclosure_note) if ja else a.disclosure_note,
@@ -1006,6 +1017,25 @@ def _dates_in(text: str, default_year: int) -> list[str]:
     return out
 
 
+def _date_candidates(text: str, default_year: int) -> list[tuple[str, bool]]:
+    """(YYYY-MM-DD, 연도가 명시됐는지). 연도 없는 표현은 default_year 기준으로 해석한다."""
+    out: list[tuple[str, bool]] = []
+    for pat in _DATE_PATTERNS:
+        for m in pat.finditer(text):
+            g = m.groups()
+            try:
+                if len(g) == 3:
+                    d = f"{int(g[0]):04d}-{int(g[1]):02d}-{int(g[2]):02d}"
+                    has_year = True
+                else:
+                    d = f"{default_year:04d}-{int(g[0]):02d}-{int(g[1]):02d}"
+                    has_year = False
+            except Exception:
+                continue
+            out.append((d, has_year))
+    return out
+
+
 def _strip_dates(text: str) -> str:
     for pat in _DATE_PATTERNS:
         text = pat.sub(" ", text)
@@ -1024,24 +1054,6 @@ def _expand_units(text: str) -> str:
     # 일본어: 万 / 億 (예: 3万5,100ドル / 27億ドル)
     text = re.sub(r"(\d+(?:\.\d+)?)\s*万\s*(\d[\d,]*)?", lambda m: _compound(m, 10000), text)
     return re.sub(r"(\d+(?:\.\d+)?)\s*億\s*(\d[\d,]*)?", lambda m: _compound(m, 100000000), text)
-
-
-def _numbers(text: str) -> list[str]:
-    out = []
-    stripped = _strip_dates(_expand_units(text))
-    for m in _NUM_RE.finditer(stripped):
-        raw = m.group(0).replace(",", "").strip(".")
-        if raw in ("", "-", "+"):
-            continue
-        nxt = stripped[m.end():m.end() + 1]
-        if nxt in _COUNTER_UNITS:
-            try:
-                if float(raw).is_integer() and abs(float(raw)) < 10:
-                    continue
-            except ValueError:
-                pass
-        out.append(raw)
-    return out
 
 
 def _num_values(text: str) -> list[float]:
@@ -1106,14 +1118,32 @@ def check_numbers(claim: str, corpus: str) -> list[str]:
 
 
 def check_dates(claim: str, start: str, end: str, default_year: int) -> tuple[list[str], list[str]]:
-    """(hard 위반, 구간 인접 경고)."""
+    """(hard 위반, 구간 인접 경고).
+
+    연도가 없는 날짜(예: '1月3日')는 default_year 뿐 아니라 다음 해로도 해석해 본다.
+    기간이 해를 넘길 때(예: 2024-12-20 ~ 2025-01-10) '1월 3일'이 기간 안으로 들어오기 때문이다.
+    """
     hard, near = [], []
-    for d in _dates_in(claim, default_year):
-        if start <= d <= end:
+    seen: set[str] = set()
+    for d0, has_year in _date_candidates(claim, default_year):
+        cands = [d0]
+        if not has_year:
+            y = int(d0[:4])
+            cands = [d0, f"{y + 1:04d}{d0[4:]}"]
+        if any(start <= d <= end for d in cands):
             continue
-        off_start = (pd.Timestamp(start) - pd.Timestamp(d)).days
-        off_end = (pd.Timestamp(d) - pd.Timestamp(end)).days
-        if max(off_start, off_end) <= 7:
+        best = None
+        for d in cands:
+            off_start = (pd.Timestamp(start) - pd.Timestamp(d)).days
+            off_end = (pd.Timestamp(d) - pd.Timestamp(end)).days
+            gap = max(off_start, off_end)
+            if best is None or gap < best[1]:
+                best = (d, gap)
+        d, gap = best
+        if d in seen:
+            continue
+        seen.add(d)
+        if gap <= 7:
             near.append(d)
         else:
             hard.append(d)
@@ -1399,10 +1429,14 @@ def check_hypothesis(text: str, a: Analysis, lang: str = "ko") -> dict:
                      else "가설의 주제와 맞는 근거를 이 구간에서 찾지 못했습니다.")
 
     # ② 상대분해가 주는 지지/반증
+    has_decomp = bool(share and day)
     mkt = share.get("mkt", 0.0)
     sec = share.get("sec", 0.0)
     if "market" in cats:
-        if mkt >= 0.5:
+        if not has_decomp:
+            facts.append(("仮説のテーマは市場全体ですが、β推定のデータが不足して相対分解を計算できないため、数字で確認できません。" if ja
+                          else "가설의 주제는 시장 전체지만, β 추정 데이터가 부족해 상대분해를 계산할 수 없어 숫자로 확인하지 못했습니다."))
+        elif mkt >= 0.5:
             add(strong, "M1")
             facts.append((f"市場要因の寄与 {day.get('mkt', 0):+.1f}pt（全体の {mkt * 100:.0f}%）— 市場仮説と方向が一致します。" if ja
                           else f"시장 요인 기여 {day.get('mkt', 0):+.1f}pt (전체의 {mkt * 100:.0f}%) — 시장 가설과 방향이 맞습니다."))
@@ -1416,11 +1450,18 @@ def check_hypothesis(text: str, a: Analysis, lang: str = "ko") -> dict:
                           else f"반증: 시장 요인 기여는 {day.get('mkt', 0):+.1f}pt 로 전체의 {mkt * 100:.0f}%뿐입니다."))
     if "sector" in cats:
         sec_ret = a.stats.get("sector_big_ret")
-        if sec >= 0.3:
+        has_sector = bool((a.decomp or {}).get("sector")) and sec_ret is not None
+        if not has_decomp:
+            facts.append(("仮説のテーマは業種ですが、β推定のデータが不足して相対分解を計算できないため、数字で確認できません。" if ja
+                          else "가설의 주제는 업종이지만, β 추정 데이터가 부족해 상대분해를 계산할 수 없어 숫자로 확인하지 못했습니다."))
+        elif not has_sector:
+            facts.append(("業種プロキシのデータがないため、業種連動の仮説は数字で確認できません。" if ja
+                          else "업종 프록시 데이터가 없어 업종 동조 가설을 숫자로 확인하지 못했습니다."))
+        elif sec >= 0.3:
             add(strong, "M1")
             facts.append((f"業種要因の寄与 {day.get('sec', 0):+.1f}pt（全体の {sec * 100:.0f}%）— 業種連動が確認されます。" if ja
                           else f"업종 요인 기여 {day.get('sec', 0):+.1f}pt (전체의 {sec * 100:.0f}%) — 업종 동조가 확인됩니다."))
-        elif sec_ret is not None and abs(sec_ret) >= 2:
+        elif abs(sec_ret) >= 2:
             add(partial, "M1")
             if ja:
                 facts.append(f"最大変動日 ({day.get('date', a.focus_day)}) に業種プロキシ {a.sector_ticker} も {sec_ret:+.2f}% 動きました。ただし業種要因の寄与は "
@@ -1433,7 +1474,7 @@ def check_hypothesis(text: str, a: Analysis, lang: str = "ko") -> dict:
             add(counter, "M1")
             facts.append("反証: 業種もほとんど動いていません。" if ja
                          else "반증: 업종도 거의 움직이지 않았습니다.")
-    if company_specific and mkt >= 0.6:
+    if company_specific and has_decomp and mkt >= 0.6:
         add(counter, "M1")
         bd = day.get("date", a.focus_day)
         facts.append((f"反証: 最大変動日 ({bd}) の変動の {mkt * 100:.0f}% が市場要因です。企業固有の材料だけでは説明しにくいです。" if ja
@@ -1710,8 +1751,108 @@ def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
     return {"in_scope": False, "kind": "out_of_scope", "reason": _out_of_scope_reason(a, lang)}
 
 
+def news_absence_notice(a: Analysis, lang: str = "ko") -> str:
+    """보도(뉴스)가 0건일 때 화면에 띄울 1행 안내. 보도가 있으면 빈 문자열.
+
+    GDELT(무료 보도 API)는 오래된 기간·일부 종목에서 보도를 돌려주지 못하는 일이 잦다.
+    그 사실을 숨기지 않고, 공시(EDGAR) 상태와 함께 한 줄로 알려 준다.
+    """
+    ja = lang == "ja"
+    if any(e.get("type") == "news" for e in a.items):
+        return ""
+    disc = a.disclosure_state
+    if disc == DISCLOSURE_CONFIRMED:
+        d_txt = "公式開示EDGARは確認済み" if ja else "공식 공시 EDGAR는 확인됨"
+    elif disc == DISCLOSURE_ABSENT:
+        d_txt = "公式開示EDGARは該当期間0件と確認済み" if ja else "공식 공시 EDGAR는 해당 기간 0건으로 확인됨"
+    else:
+        d_txt = "公式開示EDGARは未確認（判定保留）" if ja else "공식 공시 EDGAR는 미확인(판정 보류)"
+    glog = next((l for l in a.logs if l.source == "GDELT"), None)
+    st = glog.status if glog is not None else ""
+    if st == "skipped":
+        if ja:
+            return f"ℹ️ オフライン（デモ）モードでは報道を収集しません（{d_txt}）。"
+        return f"ℹ️ 오프라인(데모) 모드에서는 보도를 수집하지 않습니다({d_txt})."
+    if st == "error":
+        if ja:
+            return ("ℹ️ 報道の収集（GDELT）に失敗したため、この期間の報道はありません"
+                    f" — 理由は下の Search Log を見てください（{d_txt}）。")
+        return ("ℹ️ 보도 수집(GDELT)에 실패해 이 구간의 보도가 없습니다"
+                f" — 자세한 이유는 아래 Search Log 를 보세요({d_txt}).")
+    if ja:
+        return ("ℹ️ GDELT（無料の報道API）の仕様上、古い期間や一部の銘柄では報道を取得できない場合があります"
+                f"（{d_txt}）。")
+    return ("ℹ️ GDELT(무료 보도 API)의 특성상 오래된 기간이나 일부 종목은 보도를 가져오지 못할 수 있습니다"
+            f"({d_txt}).")
+
+
+def _window_decomposition_reading(a: Analysis) -> dict | None:
+    """기간 전체 상대분해(decomp.window)만 보고 시장/업종이 주도했는지 숫자로 판정한다.
+
+    조건: ① 세 요인 중 절댓값이 가장 큼 ② 기간 합계와 같은 방향 ③ |요인| >= |기간 합계|의 50%
+          ④ |요인| >= 1.0pt
+    반환: {"driver": "mkt"|"sec", "share": float, "window": {...}} 또는 None
+    """
+    w = (a.decomp or {}).get("window") or {}
+    if not w:
+        return None
+    total = float(w.get("total") or 0.0)
+    if abs(total) < 1e-9:
+        return None
+    vals = {"mkt": float(w.get("mkt") or 0.0), "sec": float(w.get("sec") or 0.0),
+            "specific": float(w.get("specific") or 0.0)}
+    top = max(vals, key=lambda k: abs(vals[k]))
+    if top not in ("mkt", "sec"):
+        return None
+    v = vals[top]
+    if abs(v) < 1.0 or v * total <= 0:
+        return None
+    share = abs(v) / abs(total)
+    if share < 0.5:
+        return None
+    return {"driver": top, "share": share, "window": w}
+
+
+def _window_decomp_sentence(a: Analysis, lang: str = "ko") -> tuple[str, dict | None]:
+    """기간 전체 상대분해 문장 + (시장/업종 주도 판정). 주도가 아니면 숫자만 적는다."""
+    ja = lang == "ja"
+    w = (a.decomp or {}).get("window") or {}
+    if not w:
+        return "", None
+    reading = _window_decomposition_reading(a)
+    total = float(w.get("total") or 0.0)
+    mkt = float(w.get("mkt") or 0.0)
+    sec = float(w.get("sec") or 0.0)
+    spec = float(w.get("specific") or 0.0)
+    if ja:
+        txt = (f"期間全体の相対分解（日次寄与の合計）は 合計 {total:+.2f}pt = "
+               f"市場 {mkt:+.1f}pt · 業種 {sec:+.1f}pt · 企業固有 {spec:+.1f}pt です。")
+        if reading:
+            drv = "市場全体" if reading["driver"] == "mkt" else "業種全体"
+            drv_lbl = "市場要因" if reading["driver"] == "mkt" else "業種要因"
+            dv = mkt if reading["driver"] == "mkt" else sec
+            if reading["share"] <= 1.0:
+                size = f"{drv_lbl}が期間全体の変動の {reading['share'] * 100:.0f}%（{dv:+.1f}pt）を占めて最も大きいため"
+            else:
+                size = f"{drv_lbl}（{dv:+.1f}pt）が期間合計（{total:+.2f}pt）を上回る大きさで同じ方向に働き最も大きいため"
+            txt += (f" {size}、数字の分解からは、個別ニュースではなく{drv}の動きに引っ張られた可能性が高いです。")
+    else:
+        txt = (f"기간 전체 상대분해(일별 기여 합)는 합계 {total:+.2f}pt = "
+               f"시장 {mkt:+.1f}pt · 업종 {sec:+.1f}pt · 기업고유 {spec:+.1f}pt입니다.")
+        if reading:
+            drv = "시장 전체" if reading["driver"] == "mkt" else "업종 전체"
+            drv_lbl = "시장 요인" if reading["driver"] == "mkt" else "업종 요인"
+            dv = mkt if reading["driver"] == "mkt" else sec
+            if reading["share"] <= 1.0:
+                size = f"{drv_lbl}이 기간 전체 변동의 {reading['share'] * 100:.0f}%({dv:+.1f}pt)를 차지해 가장 크므로"
+            else:
+                size = f"{drv_lbl}({dv:+.1f}pt)이 기간 합계({total:+.2f}pt)보다 더 크게 같은 방향으로 작용해 가장 크므로"
+            txt += (f" {size}, 숫자의 분해만 보면 개별 뉴스보다 {drv}의 움직임에 끌려갔을 가능성이 높습니다.")
+    return txt, reading
+
+
 def _rules_cause_summary(a: Analysis, lang: str = "ko") -> dict:
-    """구간 전체 수익률 · 최대 변동일 상대분해 · 수집 근거(공시 우선, 최대 4건) · 정직한 한계 문장."""
+    """구간 전체 수익률 · 최대 변동일 상대분해 · 기간 전체 상대분해 · 수집 근거(공시 우선, 최대 4건) · 정직한 한계 문장."""
     ja = lang == "ja"
     stats = a.stats or {}
     d = (a.decomp or {}).get("day") or {}
@@ -1743,6 +1884,9 @@ def _rules_cause_summary(a: Analysis, lang: str = "ko") -> dict:
                         f"가장 큰 부분은 {top_label}입니다.")
         else:
             summary += f" 최대 변동일({bd})의 변동은 {big:+.2f}%입니다."
+    win_sentence, win_reading = _window_decomp_sentence(a, lang)
+    if win_sentence:
+        summary += " " + win_sentence
 
     # 공시를 우선하고, 그다음 최대 변동일에 가까운 보도를 최대 4건 고른다(M1 은 따로 항상 포함).
     ev = [e for e in a.items if e.get("type") in ("disclosure", "news")]
@@ -1765,11 +1909,19 @@ def _rules_cause_summary(a: Analysis, lang: str = "ko") -> dict:
         blocks.append("この期間に収集された開示・報道はありません。" if ja
                       else "이 구간에서 수집된 공시·보도가 없습니다.")
     if a.abstain or not picked:
-        blocks.append(
-            "この期間に取得できた開示・報道が乏しいため（または市場全体要因が大きいため）、"
-            "根拠から断定できる原因は限られます。" if ja else
-            "이 기간에 확보한 공시·보도가 적기 때문에(또는 시장 전체 요인이 크기 때문에) "
-            "근거만으로 단정할 수 있는 원인은 제한됩니다.")
+        if win_reading:
+            drv = ("市場全体" if win_reading["driver"] == "mkt" else "業種全体") if ja else (
+                "시장 전체" if win_reading["driver"] == "mkt" else "업종 전체")
+            blocks.append((f"この期間に取得できた開示・報道は乏しいですが、上の数字の分解は{drv}の動きを指しています。"
+                           "個別の出来事は根拠から特定できません。") if ja else
+                          (f"이 기간에 확보한 공시·보도는 적지만, 위 숫자의 분해는 {drv}의 흐름을 가리킵니다. "
+                           "개별 사건은 근거만으로 특정할 수 없습니다."))
+        else:
+            blocks.append(
+                "この期間に取得できた開示・報道が乏しいため（または市場全体要因が大きいため）、"
+                "根拠から断定できる原因は限られます。" if ja else
+                "이 기간에 확보한 공시·보도가 적기 때문에(또는 시장 전체 요인이 크기 때문에) "
+                "근거만으로 단정할 수 있는 원인은 제한됩니다.")
     return {"in_scope": True, "answer": "\n\n".join(blocks), "evidence_ids": ids,
             "kind": "cause_summary", "mode": "rules"}
 
@@ -1787,19 +1939,33 @@ def rules_qa(question: str, a: Analysis, lang: str = "ko") -> dict:
     if scope["kind"] == "decomposition" and scope.get("ids") == ["M1"]:
         d = (a.decomp or {}).get("day") or {}
         share = (a.decomp or {}).get("day_share", {})
+        if not d:
+            # β 추정 데이터 부족으로 분해 자체를 못 한 경우 — 0pt 인 것처럼 보여 주지 않는다
+            big_r = float((a.stats or {}).get("big_ret", 0.0))
+            if ja:
+                ans = (f"β推定に必要な営業日が不足しているため、相対分解を計算できません。"
+                       f"最大変動日 ({a.focus_day}) の変動は {big_r:+.2f}% です。")
+            else:
+                ans = (f"β 추정에 필요한 거래일이 부족해 상대분해를 계산할 수 없습니다. "
+                       f"최대 변동일({a.focus_day})의 변동은 {big_r:+.2f}%입니다.")
+            return {"in_scope": True, "answer": ans, "evidence_ids": ["M1"],
+                    "kind": "decomposition", "mode": "rules"}
         bd = d.get('date', a.focus_day)
+        win_sentence, _ = _window_decomp_sentence(a, lang)
         if ja:
             ans = (f"最大変動日 ({bd}) の変動 {d.get('total', 0):+.2f}% は "
                    f"市場要因 {d.get('mkt', 0):+.1f}pt（{share.get('mkt', 0)*100:.0f}%）、 "
                    f"業種要因 {d.get('sec', 0):+.1f}pt（{share.get('sec', 0)*100:.0f}%）、 "
                    f"企業固有 {d.get('specific', 0):+.1f}pt（{share.get('specific', 0)*100:.0f}%）に分かれます。 "
-                   f"βの推定期間は {localize_est(a.decomp.get('est_window', '—'), 'ja')} です。")
+                   f"βの推定期間は {localize_est(a.decomp.get('est_window', '—'), 'ja')} です。"
+                   + (f" {win_sentence}" if win_sentence else ""))
         else:
             ans = (f"최대 변동일 ({bd}) 기준으로 변동 {d.get('total', 0):+.2f}%는 "
                    f"시장 요인 {d.get('mkt', 0):+.1f}pt({share.get('mkt', 0)*100:.0f}%), "
                    f"업종 요인 {d.get('sec', 0):+.1f}pt({share.get('sec', 0)*100:.0f}%), "
                    f"기업 고유 {d.get('specific', 0):+.1f}pt({share.get('specific', 0)*100:.0f}%)로 나뉩니다. "
-                   f"β 추정 구간은 {a.decomp.get('est_window', '—')}입니다.")
+                   f"β 추정 구간은 {a.decomp.get('est_window', '—')}입니다."
+                   + (f" {win_sentence}" if win_sentence else ""))
         return {"in_scope": True, "answer": ans, "evidence_ids": ["M1"],
                 "kind": "decomposition", "mode": "rules"}
     by = a.by_id()
@@ -2002,6 +2168,7 @@ def _qa_timeline_text(a: Analysis, lang: str = "ko", max_days: int = QA_TIMELINE
 QA_PROMPT = """너는 이 구간의 자료만 읽는 리서처다. 아래 [근거] 밖의 지식은 쓰지 마라.
 - 미래 예측·매매 추천·다른 종목이나 무관한 잡담은 in_scope=false 로 하고 답변 대신 reason 에 이유를 써라.
 - 이 구간의 주가 흐름·값 움직임·배경을 묻는 질문에는 [일별 주가 추이]·[기간 통계·상대분해]·[근거] 에서 확인되는 사실과 관련 자료를 써서 in_scope=true 로 성실히 답하라. 자료에 직접 적혀 있지 않은 부분은 "확인할 수 있는 범위에서는 ~이고, 직접적인 이유를 보여 주는 자료는 이 기간에 발견되지 않았습니다" 처럼 근거의 한계를 솔직하게 밝혀라.
+- 뉴스가 0건이거나 적더라도, [기간 통계·상대분해]의 '기간 전체 상대분해'에서 시장(또는 업종) 요인이 기간 전체 변동의 과반을 차지하거나, 기업고유가 작거나 반대 방향인데 시장(업종)이 같은 방향으로 크게 움직였다면 "숫자의 분해로 볼 때 개별 뉴스가 아니라 시장 전체(또는 업종 전체)의 움직임에 끌려갔을 가능성이 높습니다"라고 숫자(기간 합계·시장/업종/기업고유 pt·비중)와 함께 명확히 해석해라. 단정하지 말고 '가능성이 높다' 수준으로 쓰고, 근거 없는 개별 사건을 지어내지 마라.
 답변의 모든 문장은 evidence_ids 로 근거를 붙여라. 숫자를 쓰면 [기간 통계·상대분해]·[일별 주가 추이]·[근거] 의 값 그대로여야 한다.
 주가 추이·기간 통계·상대분해를 근거로 쓸 때는 evidence_ids 에 "M1" 을 포함해도 된다. "M1" 은 이 구간의 가격·거래량·상대분해 계산값이다.
 
@@ -2024,6 +2191,7 @@ JSON 만 출력: {{"in_scope": true, "answer": "", "evidence_ids": [], "reason":
 QA_PROMPT_JA = """あなたはこの期間の資料だけを読むリサーチャーだ。下の [根拠] の外の知識は使うな。
 - 未来予測・売買の推奨・他銘柄や無関係な雑談は in_scope=false とし、回答の代わりに reason に理由を書け。
 - この期間の株価推移・値動き・背景を問う質問には、[日別株価推移]・[期間統計・相対分解]・[根拠] から確認できる事実と関連資料を使って in_scope=true で誠実に答えよ。資料に直接書かれていない部分は「確認できる範囲では〜であり、直接の理由を示す資料はこの期間には見つかっていません」と正直に境界を明示せよ。
+- ニュースが0件または乏しくても、[期間統計・相対分解] の「期間全体の相対分解」で市場（または業種）要因が期間全体の変動の過半を占める、または企業固有が小さく／逆方向なのに市場（業種）が同じ方向に大きく動いている場合は、「数字の分解からは、個別ニュースではなく市場全体（または業種全体）の動きに引っ張られた可能性が高い」と数字（期間合計・市場/業種/企業固有 pt・比率）とともに明確に解釈せよ。断定せず「可能性が高い」水準にし、根拠のない個別の出来事を作るな。
 回答のすべての文には evidence_ids で根拠を付けろ。数値を書くなら [期間統計・相対分解]・[日別株価推移]・[根拠] の値のとおりでなければならない。
 株価推移・期間統計・相対分解を根拠にする場合は evidence_ids に "M1" を含めてよい。「M1」はこの期間の価格・出来高・相対分解の計算値である。
 
@@ -2186,7 +2354,8 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
     gap = (sub["Open"] / prev_close_s - 1) * 100
     prior = df.loc[df.index < sub.index[0], "Close"]
     base_close = float(prior.iloc[-1]) if len(prior) else float(sub["Close"].iloc[0])
-    prev_big_close = float(sub["Close"].iloc[bi - 1]) if bi > 0 else None
+    prev_big_close = (float(sub["Close"].iloc[bi - 1]) if bi > 0
+                      else (float(prior.iloc[-1]) if len(prior) else None))
 
     ev_by_date: dict[str, list[dict]] = {}
     for e in a.items:
@@ -2420,15 +2589,18 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         after_lines.append("最大変動日以降は収集された開示・報道がありません（チャート上の価格・出来高の事実のみ）。" if ja
                            else "최대 변동일 이후에는 수집된 공시·보도가 없습니다(차트상 가격·거래량 사실만).")
 
+    # 구간 처음/마지막 날이 최대 변동일이면 '전' 또는 '후' 구간이 0거래일 — 0.00% 대신 '—'
+    before_txt = f"{before_ret:+.2f}%" if before_rows else "—"
+    after_txt = f"{after_ret:+.2f}%" if after_rows else "—"
     if ja:
-        summary = (f"概要: 最大変動日の前 {before_ret:+.2f}% → 最大変動日 {big_ret:+.2f}% → "
-                   f"その後 {after_ret:+.2f}% ・ 期間全体 {win_ret:+.2f}%")
+        summary = (f"概要: 最大変動日の前 {before_txt} → 最大変動日 {big_ret:+.2f}% → "
+                   f"その後 {after_txt} ・ 期間全体 {win_ret:+.2f}%")
         headings = ["① 最大変動日の前 — 当日までの動き",
                     f"② 最大変動日 ({big_day}) — 当日の状況",
                     "③ 最大変動日の後 — その後の動き"]
     else:
-        summary = (f"요약: 최대 변동일 전 {before_ret:+.2f}% → 최대 변동일 {big_ret:+.2f}% → "
-                   f"이후 {after_ret:+.2f}% · 구간 전체 {win_ret:+.2f}%")
+        summary = (f"요약: 최대 변동일 전 {before_txt} → 최대 변동일 {big_ret:+.2f}% → "
+                   f"이후 {after_txt} · 구간 전체 {win_ret:+.2f}%")
         headings = ["① 최대 변동일 전 — 변동일까지의 움직임",
                     f"② 최대 변동일 ({big_day}) — 당일 상황",
                     "③ 최대 변동일 후 — 이후의 움직임"]
