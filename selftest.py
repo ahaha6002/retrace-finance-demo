@@ -495,17 +495,17 @@ llm_mod.AUTO_MODEL_CACHE.clear()
 
 _cl_models = [
     {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
-    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
-    {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.0-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
 ]
 with patch("requests.get", return_value=_mock_http(200, {"models": _cl_models})) as _get_gl:
     _gl = llm_mod.list_gemini_models("k-list")
 check("list_gemini_models: generateContent 지원 모델만 models/ 접두어 제거해 반환",
-      _gl == ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash",
-              "gemini-2.5-flash-preview-tts"]
+      _gl == ["gemini-2.5-pro", "gemini-2.0-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash",
+              "gemini-2.0-flash-preview-tts"]
       and _get_gl.call_args.args[0] == "https://generativelanguage.googleapis.com/v1beta/models"
       and _get_gl.call_args.kwargs["params"] == {"key": "k-list"},
       (_gl, _get_gl.call_args))
@@ -513,9 +513,9 @@ check("pick_gemini_model: flash-lite 최우선 · tts 등 비채팅 모델 회�
       llm_mod.pick_gemini_model(_gl) == "gemini-3.5-flash-lite",
       llm_mod.pick_gemini_model(_gl))
 check("pick_gemini_model: flash-lite 없으면 flash 중 최신 버전",
-      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.5-flash"])
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.0-flash"])
       == "gemini-3.1-flash",
-      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.5-flash"]))
+      llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.1-flash", "gemini-2.0-flash"]))
 check("pick_gemini_model: flash 계열 없으면 gemini 최신 버전",
       llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.0-pro"]) == "gemini-3.0-pro",
       llm_mod.pick_gemini_model(["gemini-2.5-pro", "gemini-3.0-pro"]))
@@ -524,8 +524,8 @@ check("pick_gemini_model: 빈 목록 → ''", llm_mod.pick_gemini_model([]) == "
 # 기본 gemini-3.5-flash-lite 가 목록에 없는(폐기된) 상황
 _gem_avail = [
     {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
-    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
-    {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-2.0-flash-lite", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
 ]
@@ -535,26 +535,26 @@ with patch("requests.post", side_effect=[_gem_404, _gem_ok_auto]) as _post_g, \
         patch("requests.get", return_value=_mock_http(200, {"models": _gem_avail})) as _get_g:
     _tc_g404 = llm_mod.test_connection("gemini", "gem-404-key")
 check("test_connection: Gemini 기본 모델 404 → GET /models 후 flash-lite 자동 선택·재시도 성공",
-      _tc_g404["ok"] is True and _tc_g404["model"] == "gemini-2.5-flash-lite"
+      _tc_g404["ok"] is True and _tc_g404["model"] == "gemini-2.0-flash-lite"
       and _tc_g404["message"] == "OK"
       and _post_g.call_count == 2
       and "models/gemini-3.5-flash-lite:generateContent" in _post_g.call_args_list[0].args[0]
-      and "models/gemini-2.5-flash-lite:generateContent" in _post_g.call_args_list[1].args[0]
+      and "models/gemini-2.0-flash-lite:generateContent" in _post_g.call_args_list[1].args[0]
       and _get_g.call_count == 1
       and _get_g.call_args.args[0] == "https://generativelanguage.googleapis.com/v1beta/models"
       and _get_g.call_args.kwargs["params"] == {"key": "gem-404-key"},
       (_tc_g404, _post_g.call_count, _get_g.call_count, _get_g.call_args))
 _g_key = llm_mod._auto_model_cache_key("gemini", "", "gem-404-key")
 check("모델 자동 해석 결과가 (provider, base_url, 키 지문) 캐시에 저장",
-      llm_mod.AUTO_MODEL_CACHE.get(_g_key) == "gemini-2.5-flash-lite",
+      llm_mod.AUTO_MODEL_CACHE.get(_g_key) == "gemini-2.0-flash-lite",
       (llm_mod.AUTO_MODEL_CACHE, _g_key))
 with patch("requests.post", return_value=_gem_ok_auto) as _post_g2, \
         patch("requests.get") as _get_g2:
     _tc_g404b = llm_mod.test_connection("gemini", "gem-404-key")
 check("test_connection: 두 번째 호출은 캐시된 모델로 바로 요청 · /models 재호출 없음",
-      _tc_g404b["ok"] is True and _tc_g404b["model"] == "gemini-2.5-flash-lite"
+      _tc_g404b["ok"] is True and _tc_g404b["model"] == "gemini-2.0-flash-lite"
       and _post_g2.call_count == 1
-      and "models/gemini-2.5-flash-lite:generateContent" in _post_g2.call_args.args[0]
+      and "models/gemini-2.0-flash-lite:generateContent" in _post_g2.call_args.args[0]
       and _get_g2.call_count == 0,
       (_tc_g404b, _post_g2.call_count, _get_g2.call_count))
 
@@ -579,10 +579,10 @@ with patch("requests.post", side_effect=[_gem_404, _gem_json_ok]) as _post_cj, \
     _out_cj, _meta_cj = llm_mod.call_json("auto gemini prompt", provider="gemini",
                                            api_key="gem-404-calljson", use_cache=False)
 check("call_json: Gemini 기본 모델 404 → /models 자동 선택 후 JSON 응답 성공 · meta.model 갱신",
-      _out_cj == {"ok": True} and _meta_cj["model"] == "gemini-2.5-flash-lite"
+      _out_cj == {"ok": True} and _meta_cj["model"] == "gemini-2.0-flash-lite"
       and _meta_cj["provider"] == "gemini" and _meta_cj["cached"] is False
       and _post_cj.call_count == 2 and _get_cj.call_count == 1
-      and "models/gemini-2.5-flash-lite:generateContent" in _post_cj.call_args_list[1].args[0]
+      and "models/gemini-2.0-flash-lite:generateContent" in _post_cj.call_args_list[1].args[0]
       and _post_cj.call_args_list[1].kwargs["json"]["contents"][0]["parts"][0]["text"]
       == "auto gemini prompt",
       (_out_cj, _meta_cj, _post_cj.call_count))
