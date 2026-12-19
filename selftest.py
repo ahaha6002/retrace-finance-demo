@@ -1257,14 +1257,34 @@ check("기간의 흐름 links: TSLA·AMD 도 참조 근거를 links 로 반환",
 check("앱 소스: 기간의 흐름·인과의 연결 포인트 표시 코드 존재",
       "core.period_flow(a, lang=lang)" in app_src and "link_reason_label" in app_src
       and 'card.get("link_reason")' in app_src)
-check("앱 소스: 기간의 흐름은 2컬럼(왼쪽 본문 + 오른쪽 참고 URL 블록)으로 표시",
+check("앱 소스: 기간의 흐름은 2컬럼(왼쪽 본문 + 오른쪽 통합 근거 레일)으로 표시",
       "flow_col, url_col = st.columns([1.8, 1.0], gap=\"medium\")" in app_src
-      and 'flow.get("links")' in app_src and "flow_links_title" in app_src)
-check("앱 소스: 오른쪽 URL 블록은 고정 높이 스크롤 박스(height=380) · [ID] 날짜 · 유형 — 제목 링크 · URL 없으면 텍스트",
+      and 'flow.get("links")' in app_src and 'tr(lang, "rail_title"' in app_src
+      and app_src.index("with url_col:") < app_src.index('tr(lang, "rail_title"')
+      and app_src.index('tr(lang, "rail_title"') < app_src.index('if flow.get("timeline")'))
+check("앱 소스: 통합 근거 레일은 고정 높이 스크롤 박스(height=380) · 배지·수집 경로 · 원문 링크 · URL 없으면 캡션+no_link_help · news_notice 포함",
       "st.container(height=380, border=True)" in app_src
-      and "f\"[{lk['id']}] {lk['date']} · {_type} — {lk['title']}\"" in app_src
-      and "f\"- [{_llabel}]({lk['url']})\"" in app_src
-      and "st.markdown(f\"- [{lk['id']}] {lk['date']} · {lk['title']}\")" in app_src)
+      and 'TYPE_BADGE[lang].get(e.get("type")' in app_src
+      and 'ORIGIN_LABEL[lang].get(e.get("origin"), "")' in app_src
+      and "st.markdown(f\"- [{e['id']} · {e['date']} · {e_title}]({e['url']})\")" in app_src
+      and "st.caption(f\"- {e['id']} · {e['date']} · {e_title} {tr(lang, 'no_link')}\"" in app_src
+      and 'help=tr(lang, "no_link_help")' in app_src
+      and app_src.count("if news_notice:") >= 3)
+check("앱 소스: 상단 오른쪽(right 컬럼) 스크롤 박스(height=452)에 Q&A(제목·예시 버튼 q1/q2/q3·폼·답변 기록) 이동 · 하단 중복 없음",
+      "st.container(height=452, border=True)" in app_src
+      and app_src.count('tr(lang, "qa_section")') == 1
+      and app_src.count('st.form("qa_form"') == 1
+      and app_src.count('key="q1"') == 1 and app_src.count('key="q2"') == 1 and app_src.count('key="q3"') == 1
+      and app_src.index("res = core.run_judgement") < app_src.index('tr(lang, "qa_section")')
+      and app_src.index("hr = current_hypothesis_result(a, lang)") < app_src.index('tr(lang, "qa_section")')
+      and app_src.index("with right:") < app_src.index('tr(lang, "qa_section")')
+      and app_src.index('tr(lang, "qa_section")') < app_src.index("# ---------------------------------------------------------------- 요약 밴드")
+      and "right_caption" not in app_src)
+check("앱 소스: 옛 상단 오른쪽 근거 레일 블록 제거(rail_title 은 기간의 흐름 오른쪽에서만 사용)",
+      app_src.count('tr(lang, "rail_title"') == 1
+      and "with url_col:" in app_src
+      and app_src.index("with url_col:") < app_src.index('tr(lang, "rail_title"')
+      and "# 근거 레일(차트 옆)" not in app_src)
 check("앱 소스: 케이스북 저장·탭 UI 제거(st.tabs·save_case 없음)",
       "st.tabs(" not in app_src and "save_case" not in app_src
       and "save_section" not in app_src and "tab_case" not in app_src)
@@ -1637,10 +1657,89 @@ if "--fast" not in sys.argv:
     try:
         from streamlit.testing.v1 import AppTest
 
+        def _desc(node, typ=None):
+            """AppTest 요소 트리에서 node 아래의 모든 자손(또는 typ 해당)을 모은다."""
+            out = []
+            for ch in (node.children.values() if getattr(node, "children", None) else []):
+                if typ is None or getattr(ch, "type", None) == typ or type(ch).__name__.lower() == typ:
+                    out.append(ch)
+                out.extend(_desc(ch, typ))
+            return out
+
+        def _scoped_text(node) -> str:
+            parts = []
+            for n in [node] + _desc(node):
+                for attr in ("body", "label"):
+                    v = getattr(n.proto, attr, None)
+                    if isinstance(v, str) and v:
+                        parts.append(v)
+            return "\n".join(parts)
+
+        def _main_children(at_obj):
+            main_node = list(at_obj._tree.children.values())[0]
+            return list(main_node.children.values())
+
+        def _qa_right_col(at_obj):
+            """상단 2컬럼 블록의 오른쪽 컬럼(차트 옆 Q&A 채팅 자리)을 돌려준다."""
+            root_kids = _main_children(at_obj)
+            if len(root_kids) < 2 or getattr(root_kids[1], "type", "") != "flex_container":
+                return None
+            cols = list(root_kids[1].children.values())
+            return cols[1] if len(cols) == 2 else None
+
         at = AppTest.from_file("app.py", default_timeout=180)
         at.session_state["data_mode"] = "demo"   # 오프라인 검증: 라이브 기본값을 명시적으로 데모로 덮는다
         at.run()
         check("앱 실행 예외 0", len(at.exception) == 0, [e.value for e in at.exception])
+
+        # --- 레이아웃: 상단 오른쪽 Q&A · 기간의 흐름 오른쪽 통합 근거 레일
+        _lay_root = _main_children(at)
+        _lay_top = _lay_root[1] if len(_lay_root) > 1 else None
+        _lay_top_cols = list(_lay_top.children.values()) if (_lay_top is not None and getattr(_lay_top, "children", None)) else []
+        _lay_right = _qa_right_col(at)
+        _lay_right_text = _scoped_text(_lay_right) if _lay_right is not None else ""
+        _lay_right_btns = [getattr(b.proto, "label", "") for b in (_desc(_lay_right, "button") if _lay_right is not None else [])]
+        _lay_right_forms = _desc(_lay_right, "form") if _lay_right is not None else []
+        _lay_right_inputs = _desc(_lay_right, "text_input") if _lay_right is not None else []
+        _lay_root_qa = [i for i, ch in enumerate(_lay_root) if i != 1 and getattr(ch, "type", "") == "markdown"
+                        and "이 구간에 대해 묻기" in str(getattr(ch.proto, "body", ""))]
+        _lay_hypo_idx = next((i for i, ch in enumerate(_lay_root) if getattr(ch, "type", "") == "markdown"
+                              and "내 가설 대조" in str(getattr(ch.proto, "body", ""))), -1)
+        check("레이아웃(AppTest): 상단 2컬럼 — 왼쪽은 차트, 오른쪽 컨테이너는 Q&A 채팅(제목·예시 버튼 3개·질문 폼)",
+              _lay_top is not None and getattr(_lay_top, "type", "") == "flex_container"
+              and len(_lay_top_cols) == 2
+              and any(getattr(x, "type", "") == "plotly_chart" for x in _desc(_lay_top_cols[0]))
+              and "이 구간에 대해 묻기" in _lay_right_text
+              and all(lbl in _lay_right_btns for lbl in ("동종 업종은 어떻게 움직였나?",
+                                                         "이 구간에 실적 공시가 있었나?",
+                                                         "내일 오를까? (범위 밖 예시)"))
+              and len(_lay_right_forms) == 1
+              and any(getattr(t.proto, "label", "") == "질문" for t in _lay_right_inputs)
+              and "묻기" in _lay_right_btns,
+              ([getattr(x, "type", "") for x in _desc(_lay_top_cols[0])] if len(_lay_top_cols) == 2 else _lay_top_cols,
+               _lay_right_btns, len(_lay_right_forms), len(_lay_right_inputs)))
+        check("레이아웃(AppTest): Q&A 는 하단(가설 대조 아래) 중복 없이 상단 오른쪽에만 존재",
+              not _lay_root_qa and _lay_hypo_idx > 1 and "내 가설 대조" not in _lay_right_text,
+              (_lay_root_qa, _lay_hypo_idx))
+        _lay_flow_idx = next((i for i, ch in enumerate(_lay_root) if getattr(ch, "type", "") == "markdown"
+                              and "기간의 흐름" in str(getattr(ch.proto, "body", ""))), -1)
+        _lay_flow_big = _lay_root[_lay_flow_idx + 2] if (0 <= _lay_flow_idx < len(_lay_root) - 2) else None
+        _lay_flow_cols = list(_lay_flow_big.children.values()) if (_lay_flow_big is not None and getattr(_lay_flow_big, "children", None)) else []
+        _lay_url_col = _lay_flow_cols[1] if len(_lay_flow_cols) == 2 else None
+        _lay_url_text = _scoped_text(_lay_url_col) if _lay_url_col is not None else ""
+        _lay_flow_left_text = _scoped_text(_lay_flow_cols[0]) if len(_lay_flow_cols) == 2 else ""
+        check("레이아웃(AppTest): 기간의 흐름 오른쪽 컬럼에 통합 근거 레일(제목·배지·수집 경로·ID 날짜 제목 링크·URL 없음 캡션+help) · 옛 상단 오른쪽 레일 없음",
+              "근거 레일 · 참고 URL" in _lay_url_text
+              and "📄 공시 · 사전 수집" in _lay_url_text
+              and "📰 보도 · 사전 수집" in _lay_url_text
+              and "📊 시장데이터 · 계산" in _lay_url_text
+              and "- [E6 · 2025-01-25 · " in _lay_url_text and "https://www.wired.com" in _lay_url_text
+              and "- E5 · 2025-01-27 · 당일 시장 내부" in _lay_url_text
+              and any(getattr(c.proto, "help", "") == _T2["ko"]["no_link_help"]
+                      for c in _desc(_lay_url_col, "caption"))
+              and "수집된 자료" in _lay_flow_left_text
+              and "근거 레일" not in _lay_right_text,
+              (_lay_url_text[:240], _lay_flow_idx))
         labels = {m.label: m.value for m in at.metric}
         check("앱에 최대 변동일(날짜) 지표", labels.get("최대 변동일 (2025-01-27)") == "-16.97%", labels)
         check("앱 밴드 캡션에 최대 변동일 선택 설명(ko)",
@@ -1672,13 +1771,13 @@ if "--fast" not in sys.argv:
               and not any("http" in m.value and ("기간에 수집된 자료" in m.value or "당일 자료" in m.value)
                           for m in at.markdown),
               [m.value[:110] for m in at.markdown if "수집된 자료" in m.value or "당일 자료" in m.value][:4])
-        check("앱 기간의 흐름: 오른쪽 참고 URL 블록에 [ID] 날짜 · 유형 — 제목 링크(E6 외부 URL) · URL 없는 E5는 텍스트",
-              any("참고 URL" in m.value for m in at.markdown)
-              and any(m.value.startswith("- [[E6] 2025-01-25 · 보도 — ") and "https://www.wired.com" in m.value
+        check("앱 기간의 흐름: 오른쪽 통합 근거 레일 — [ID] 날짜 · 제목 링크(E6 외부 URL) · URL 없는 E5는 캡션+no_link_help",
+              any("근거 레일 · 참고 URL" in m.value for m in at.markdown)
+              and any(m.value.startswith("- [E6 · 2025-01-25 · ") and "https://www.wired.com" in m.value
                       for m in at.markdown)
-              and any(m.value.startswith("- [E5] 2025-01-27 · 당일 시장 내부") and "http" not in m.value
-                      for m in at.markdown),
-              [m.value[:110] for m in at.markdown if m.value.startswith("- [[E6") or m.value.startswith("- [E5")][:2])
+              and any(c.value.startswith("- E5 · 2025-01-27 · 당일 시장 내부") and "(링크 없음)" in c.value
+                      and c.proto.help == _T2["ko"]["no_link_help"] for c in at.caption),
+              [m.value[:110] for m in at.markdown if m.value.startswith("- [E6") or m.value.startswith("- [E5")][:2])
         check("앱 카드 인용 근거의 링크 없음(E5) 캡션에 no_link_help 툴팁(help)",
               any("- E5 ·" in c.value and "(링크 없음)" in c.value
                   and c.proto.help == _T2["ko"]["no_link_help"] for c in at.caption),
@@ -1690,6 +1789,22 @@ if "--fast" not in sys.argv:
         check("케이스북 탭이 없음(탭 자체 제거 · 설계·한계만 expander 로 남음)",
               len(at.tabs) == 0 and any("설계·한계" in e.label for e in at.expander),
               ([t.label for t in at.tabs], [e.label for e in at.expander]))
+        # --- 상단 오른쪽 Q&A 동작: 예시 버튼 → 입력칸 채움 → 질문 전송 → 답변 기록이 오른쪽 컬럼 안에
+        next(b for b in at.button if b.label == "동종 업종은 어떻게 움직였나?").click()
+        at.run()
+        check("상단 Q&A 예시 버튼 → 질문 입력칸 자동 채움",
+              len(at.exception) == 0 and at.text_input(key="qa_input").value == "동종 업종은 어떻게 움직였나?",
+              (at.text_input(key="qa_input").value, [e.value for e in at.exception]))
+        next(b for b in at.button if b.label == "묻기").click()
+        at.run()
+        _qa_right_after = _qa_right_col(at)
+        _qa_right_after_txt = _scoped_text(_qa_right_after) if _qa_right_after is not None else ""
+        check("상단 Q&A 질문 전송 동작(ko): 규칙 답변 업종 프록시 SOXX -7.84 · 답변 기록이 상단 오른쪽 컬럼 안에 표시",
+              len(at.exception) == 0
+              and any("업종 프록시 SOXX" in m.value and "-7.84" in m.value for m in at.markdown)
+              and "Q. 동종 업종은 어떻게 움직였나?" in _qa_right_after_txt
+              and "업종 프록시 SOXX" in _qa_right_after_txt,
+              (_qa_right_after_txt[:160], [e.value for e in at.exception]))
         at.selectbox(key="preset_sel").set_value("TSLA_2024-10")
         at.run()
         vals = [m.value for m in at.metric if m.label == "최대 변동일 (2024-10-24)"]
@@ -1741,15 +1856,18 @@ if "--fast" not in sys.argv:
               and any("🔗 因果のつながり" in m.value for m in at_ja.markdown)
               and any("翌営業日 2025-01-28" in m.value for m in at_ja.markdown),
               [m.value[:60] for m in at_ja.markdown if "期間の流れ" in m.value or "🔗" in m.value][:3])
-        check("ja 기간の流れ: 왼쪽 본문 컴팩트 ID·URL 없음 · 右「参照URL・根拠リンク」に [E6] 링크",
+        check("ja 기간の流れ: 왼쪽 본문 컴팩트 ID·URL 없음 · 右の統合「根拠レール・参照URL」に [E6] 링크·배지",
               any(m.value == "この期間に収集された資料: [E1], [E6]（計2件、詳細は右の参照URL・根拠リンク）"
                   for m in at_ja.markdown)
               and any(m.value.startswith("この日の資料: [E2]〜[E5]（計4件") for m in at_ja.markdown)
               and not any(m.value.startswith("- [E1] 2025-01-13") for m in at_ja.markdown)
-              and any("参照URL・根拠リンク" in m.value for m in at_ja.markdown)
-              and any(m.value.startswith("- [[E6] 2025-01-25 · 報道 — ") and "https://www.wired.com" in m.value
-                      for m in at_ja.markdown),
-              [m.value[:110] for m in at_ja.markdown if m.value.startswith("- [[E6")][:2])
+              and any("根拠レール・参照URL" in m.value for m in at_ja.markdown)
+              and any("<span" in m.value and "📰 報道 · 事前収集" in m.value for m in at_ja.markdown)
+              and any(m.value.startswith("- [E6 · 2025-01-25 · ") and "https://www.wired.com" in m.value
+                      for m in at_ja.markdown)
+              and any(c.value.startswith("- E5 · 2025-01-27 · 当日の市場内部") and "（リンクなし）" in c.value
+                      and c.proto.help == _T2["ja"]["no_link_help"] for c in at_ja.caption),
+              [m.value[:110] for m in at_ja.markdown if m.value.startswith("- [E6")][:2])
         at_ja.text_area(key="hypo_text").set_value("中国の競合の影響で下がった")
         at_ja.run()
         next(b for b in at_ja.button if b.label == "仮説を検証").click()
@@ -1762,9 +1880,10 @@ if "--fast" not in sys.argv:
         at_ja.run()
         next(b for b in at_ja.button if b.label == "質問する").click()
         at_ja.run()
-        check("ja Q&A 동작 (業種プロキシ SOXX -7.84 を日本語で回答)",
+        check("ja Q&A 동작 (業種プロキシ SOXX -7.84 を日本語で回答 · 上段右カラム内に表示)",
               len(at_ja.exception) == 0
-              and any("業種プロキシ SOXX" in m.value and "-7.84" in m.value for m in at_ja.markdown),
+              and any("業種プロキシ SOXX" in m.value and "-7.84" in m.value for m in at_ja.markdown)
+              and "業種プロキシ SOXX" in (_scoped_text(_qa_right_col(at_ja)) or ""),
               [m.value[:50] for m in at_ja.markdown if "SOXX" in m.value][:2])
         next(r for r in at_ja.sidebar.radio if r.key == "ui_lang").set_value("한국어")
         at_ja.run()

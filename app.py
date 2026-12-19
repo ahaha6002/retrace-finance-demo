@@ -3,9 +3,10 @@
 실행:  streamlit run app.py
 
 화면 순서 = 생각 순서
-  상단바(무엇을 보는 중인가) → 차트 + 근거 레일(당을 잡는다) → 상대분해 밴드(시장/업종/기업고유)
-  → 기간의 흐름(최대 변동일 전후 차트×근거) → High/Mid/Low 카드(결론의 강도 · 🔗 인과의 연결 포인트)
-  → 검증 패널(수집/인용/거부) → 내 가설 대조 → 문맥 Q&A → 설계·한계
+  상단바(무엇을 보는 중인가) → 차트(왼쪽) + 이 구간 Q&A(오른쪽, 스크롤 박스) → 상대분해 밴드(시장/업종/기업고유)
+  → 기간의 흐름(왼쪽: 최대 변동일 전후 차트×근거 / 오른쪽: 통합 근거 레일 · 참고 URL)
+  → High/Mid/Low 카드(결론의 강도 · 🔗 인과의 연결 포인트) → 검증 패널(수집/인용/거부)
+  → 내 가설 대조 → 설계·한계
 
 언어: 사이드바 맨 위에서 「한국어 / 日本語」를 고른다(기본 한국어).
   화면 문구뿐 아니라 판정 카드·가설 대조·Q&A·검증 경고까지 lang('ko'/'ja')에 따라 바뀐다.
@@ -124,13 +125,12 @@ T: dict[str, dict[str, str]] = {
         "axis_price": "가격",
         "axis_vol": "거래량",
         "chart_caption": "점선 = 업종·지수(종목 시작가 기준 지수화). 차트를 좌우(날짜 축)로 드래그하면 그 구간이 선택됩니다(세로 방향 선택 없음). 박스 선택이 안 되면 아래 슬라이더를 쓰세요 — 결과는 같습니다.",
-        "right_caption": "판정·근거를 계산하는 동안 차트는 그대로 쓸 수 있습니다.",
         "slider_label": "구간 (드래그가 안 되면 여기서)",
         "slider_reset": "슬라이더 상태를 초기화했습니다 ({exc})",
         "spinner": "근거를 모으고 분해하는 중…",
         "analysis_error": "분석 실패: {exc}",
-        "rail_title": "**근거 레일** · 수집 {n}건",
-        "rail_caption": "공시 → 변동일 근접 순. 배지로 유형·수집 경로를 구분합니다.",
+        "rail_title": "**🔗 근거 레일 · 참고 URL** · 수집 {n}건",
+        "rail_caption": "공시 → 변동일 근접 순. 배지로 유형·수집 경로를 구분하고, 원문 URL은 클릭 링크로 엽니다(본문 줄에는 URL을 넣지 않습니다).",
         "summary_line": "분석 구간 {start} 〜 {end} · 최대 변동일 ({focus}) · β 추정 {est} · 판정 방식 {mode}",
         "band_caption": "상대변동 분해는 지정한 구간({start} 〜 {end}) 전체에서 값이 가장 크게 움직인 하루, 최대 변동일 ({big_day})을 골라 시장·업종·기업고유 요인으로 나눈 값입니다.",
         "metric_bigret": "최대 변동일 ({big_day})",
@@ -163,9 +163,7 @@ T: dict[str, dict[str, str]] = {
         "flow_col_gap": "시가 갭",
         "flow_col_ev": "그날의 자료",
         "flow_col_phase": "구간",
-        "flow_links_title": "**🔗 참고 URL · 근거 링크**",
-        "flow_links_caption": "이 기간의 흐름에서 참조한 근거를 원문 링크로 모았습니다(본문 줄에는 URL 을 넣지 않습니다).",
-        "flow_links_empty": "표시할 근거 링크가 없습니다.",
+        "rail_empty": "표시할 근거가 없습니다.",
         "phase_before": "변동일 전",
         "phase_on": "최대 변동일",
         "phase_after": "변동일 후",
@@ -294,13 +292,12 @@ T: dict[str, dict[str, str]] = {
         "axis_price": "価格",
         "axis_vol": "出来高",
         "chart_caption": "点線 = 業種・指数（銘柄の開始値基準で指数化）。チャートを左右（日付軸）にドラッグするとその期間が選ばれます（縦方向の選択なし）。ボックス選択が効かない場合は下のスライダーを使ってください — 結果は同じです。",
-        "right_caption": "判定・根拠を計算している間も、チャートはそのまま使えます。",
         "slider_label": "期間（ドラッグが効かない場合はここで）",
         "slider_reset": "スライダーの状態を初期化しました（{exc}）",
         "spinner": "根拠を集めて分解中…",
         "analysis_error": "分析に失敗しました: {exc}",
-        "rail_title": "**根拠レール** · 収集 {n}件",
-        "rail_caption": "開示 → 変動日に近い順。バッジで種類・収集経路を区別します。",
+        "rail_title": "**🔗 根拠レール・参照URL** · 収集 {n}件",
+        "rail_caption": "開示 → 変動日に近い順。バッジで種類・収集経路を区別し、原文URLはクリックリンクで開きます（本文にはURLを載せません）。",
         "summary_line": "分析期間 {start} 〜 {end} · 最大変動日 ({focus}) · β推定 {est} · 判定方式 {mode}",
         "band_caption": "相対変動分解は、指定した期間（{start} 〜 {end}）全体の中で最も値動きが大きかった1日、最大変動日 ({big_day}) を選んで市場・業種・企業固有の要因に分けた値です。",
         "metric_bigret": "最大変動日 ({big_day})",
@@ -333,9 +330,7 @@ T: dict[str, dict[str, str]] = {
         "flow_col_gap": "寄り付きギャップ",
         "flow_col_ev": "その日の資料",
         "flow_col_phase": "区分",
-        "flow_links_title": "**🔗 参照URL・根拠リンク**",
-        "flow_links_caption": "この期間の流れで参照した根拠を原文リンクにまとめました（本文にはURLを載せません）。",
-        "flow_links_empty": "表示する根拠リンクはありません。",
+        "rail_empty": "表示する根拠がありません。",
         "phase_before": "変動日前",
         "phase_on": "最大変動日",
         "phase_after": "変動日後",
@@ -504,7 +499,7 @@ DOC_TEXT = {
 **추가 표시** — ① 원인 카드의 🔗 인과의 연결 포인트(근거 → 값변동 경로를 1~2문장으로): 근거에 없는 수치·구간 밖 날짜는 검증에서 표시를 거릅니다.
 ② 📅 기간의 흐름(최대 변동일 전 → 당일 → 후): 가격·거래량·상대분해 계산값과 그날의 공시·보도만 시간순으로 맞춘 시계열이며, 근거가 없는 날은 '기록된 자료 없음'으로 표시합니다.
 ③ Q&A의 기간 전체 상대분해 읽기: 뉴스가 0건이거나 적어도 기간 전체 분해에서 시장·업종 요인이 주도하면 그 숫자와 함께 해석을 붙입니다.
-④ 보도 0건 안내: GDELT(무료 보도 API) 특성상 보도를 가져오지 못한 경우 근거 레일·Search Log 에 그 사실과 공시(EDGAR) 확인 상태를 한 줄로 표시합니다.
+④ 보도 0건 안내: GDELT(무료 보도 API) 특성상 보도를 가져오지 못한 경우 기간의 흐름 오른쪽 근거 레일·근거 일람·Search Log 에 그 사실과 공시(EDGAR) 확인 상태를 한 줄로 표시합니다.
 
 **한계** — 일봉만 사용. 보도는 GDELT 기준이라 모든 기사를 망라하지 않으며 한국어·일본어는 얇습니다. 공시 본문 이해는 얕습니다.
 상장 직후·저유동성 종목은 분해가 불안정합니다. **모르면 '없음' 또는 '보류'라고 씁니다.**
@@ -532,7 +527,7 @@ GDELT DOC 2.0(보도, 5초당 1회 제한 → 재시도·캐시). LLM 은 Gemini
 **追加表示** — ① 原因カードの 🔗 因果のつながり（根拠 → 値動きの経路を1〜2文で）：根拠にない数値・期間外の日付は検証で表示を止めます。
 ② 📅 期間の流れ（最大変動日の前 → 当日 → 後）：価格・出来高・相対分解の計算値とその日の開示・報道だけを時系列で合わせたもので、根拠のない日は「記録された資料なし」と表示します。
 ③ Q&Aの期間全体相対分解の読み：ニュースが0件・乏しくても、期間全体の分解で市場・業種要因が主導していれば数字とともに解釈を添えます。
-④ 報道0件の案内：GDELT（無料の報道API）の仕様で報道を取得できなかった場合、その事実と開示（EDGAR）の確認状態を根拠レール・Search Log に1行で表示します。
+④ 報道0件の案内：GDELT（無料の報道API）の仕様で報道を取得できなかった場合、その事実と開示（EDGAR）の確認状態を期間の流れ右の根拠レール・根拠一覧・Search Log に1行で表示します。
 
 **限界** — 日足のみ使用。報道は GDELT 基準で網羅ではなく、韓国語・日本語は薄いです。開示本文の理解は浅いです。
 上場直後・低流動性の銘柄は分解が不安定です。**わからなければ「なし」または「保留」と書きます。**
@@ -669,6 +664,23 @@ def init_state() -> None:
 
 init_state()
 SS = st.session_state
+
+
+def current_hypothesis_result(a, lang: str):
+    """세션에 남은 가설 대조 결과를 현재 구간·언어 기준으로 돌려준다(없으면 None).
+
+    Q&A 를 상단 오른쪽으로 옮기면서, Q&A 의 LLM 문맥(hypothesis)에도 같은 결과를 넘기도록
+    하단 가설 대조 섹션과 별개로 분석 직후에 읽어 둔다.
+    """
+    hk = SS.get("hypo_key")
+    if (isinstance(hk, tuple) and hk[:3] == (a.ticker, a.start, a.end)
+            and SS.get("hypo_result")):
+        if (len(hk) >= 4 and hk[3] == lang) or len(hk) == 3:
+            return SS["hypo_result"]
+        if (SS.get("hypo_text") or "").strip():
+            # 언어를 바꿨다면 같은 가설을 새 언어로 다시 대조해 보여 준다
+            return core.check_hypothesis(SS.get("hypo_text", ""), a, lang=lang)
+    return None
 
 
 @st.cache_data(show_spinner=False, ttl=1800)
@@ -906,9 +918,6 @@ with left:
                           selection_mode=("box",), theme="streamlit")
     st.caption(tr(lang, "chart_caption"))
 
-with right:
-    st.caption(tr(lang, "right_caption"))
-
 # ---------------------------------------------------------------- 구간 선택
 # points(선택된 점 2개 이상) 또는 box(가로 드래그 영역의 x 범위)에서 날짜 구간을 꺼낸다.
 nd0, nd1 = core.selection_window(sel)
@@ -947,7 +956,7 @@ except Exception as exc:
     st.error(tr(lang, "analysis_error", exc=localize_error(exc, lang)))
     st.stop()
 by = a.by_id()
-# 報道（GDELT）が0件のときの1行案内（根拠レール・根拠一覧・Search Log に出す）
+# 報道（GDELT）が0件のときの1行案内（統合根拠レール・根拠一覧・Search Log に出す）
 news_notice = core.news_absence_notice(a, lang)
 
 health = None
@@ -967,22 +976,51 @@ res = core.run_judgement(a, provider=effective_provider, api_key=effective_key o
 render_judgement_status(status_slot, lang, res["meta"], llm_enabled,
                         effective_provider, bool(effective_key))
 
-# 근거 레일(차트 옆)
+# 가설 대조 결과 — Q&A(상단 오른쪽)의 LLM 문맥에도 넘기므로 Q&A 를 그리기 전에 읽어 둔다
+hr = current_hypothesis_result(a, lang)
+
+# ---------------------------------------------------------------- 문맥 Q&A (상단 오른쪽 — 차트 옆)
+# 분석(a·res)이 끝난 뒤 right 컬럼에 그려 넣는다. 스크롤 박스 안에 제목·예시 버튼·질문 폼·답변 기록을 모두 담는다.
 with right:
     with st.container(height=452, border=True):
-        st.markdown(tr(lang, "rail_title", n=len(a.items)))
-        st.caption(tr(lang, "rail_caption"))
-        if news_notice:
-            st.caption(news_notice)
-        for e in a.items:
-            st.markdown(f"<span style='font-size:0.76rem;color:gray'>"
-                        f"{TYPE_BADGE[lang][e['type']]} · {ORIGIN_LABEL[lang].get(e.get('origin'), '')}</span>",
-                        unsafe_allow_html=True)
-            e_title = core.ev_field(e, "title", lang)
-            if e.get("url"):
-                st.markdown(f"[{e['id']} · {e['date']} · {e_title}]({e['url']})")
-            else:
-                st.markdown(f"{e['id']} · {e['date']} · {e_title}")
+        st.markdown(tr(lang, "qa_section"))
+        SS.setdefault("qa_history", [])
+        e1, e2, e3 = st.columns(3)
+        if e1.button(tr(lang, "qa_ex1"), key="q1"):
+            SS["_q"] = tr(lang, "qa_ex1")
+        if e2.button(tr(lang, "qa_ex2"), key="q2"):
+            SS["_q"] = tr(lang, "qa_ex2")
+        if e3.button(tr(lang, "qa_ex3"), key="q3"):
+            SS["_q"] = tr(lang, "qa_ex3_q")
+
+        if SS.get("_q"):
+            SS["qa_input"] = SS.pop("_q")
+        with st.form("qa_form", clear_on_submit=True):
+            q = st.text_input(tr(lang, "qa_label"), key="qa_input",
+                              placeholder=tr(lang, "qa_placeholder"))
+            asked = st.form_submit_button(tr(lang, "qa_submit"))
+        if asked and q.strip():
+            ans = core.run_qa(q, a, provider=effective_provider, api_key=effective_key or "",
+                              model=(SS.get("llm_model") or "").strip(),
+                              base_url=(SS.get("llm_base") or "").strip(),
+                              hypothesis=(hr or {}).get("verdict_label", (hr or {}).get("verdict", "")),
+                              lang=lang)
+            SS["qa_history"].insert(0, {"q": q, "window": f"{a.start}~{a.end}", **ans})
+
+        for item in SS["qa_history"][:6]:
+            with st.container(border=True):
+                st.markdown(f"**Q. {item['q']}**　<span style='font-size:0.75rem;color:gray'>"
+                            f"{item.get('window', '')}</span>", unsafe_allow_html=True)
+                if item.get("in_scope"):
+                    st.markdown(item["answer"])
+                    if item.get("evidence_ids"):
+                        note_txt = (tr(lang, "qa_ai_note") if item.get("mode") == "llm"
+                                    else tr(lang, "qa_rules_note"))
+                        st.caption(tr(lang, "qa_evidence_prefix") + " · ".join(item["evidence_ids"]) + note_txt)
+                else:
+                    st.warning(item["answer"])
+                for w in item.get("warnings") or []:
+                    st.caption(tr(lang, "verify_warn", w=w))
 
 # ---------------------------------------------------------------- 요약 밴드
 big_day = a.stats.get("big_day") or a.focus_day
@@ -1026,7 +1064,7 @@ if flow.get("sections"):
     st.divider()
     st.markdown(tr(lang, "flow_section"))
     st.caption(tr(lang, "flow_caption"))
-    # 왼쪽: 흐름 본문(차트 사실 + 근거 ID, URL 없음) / 오른쪽: 참고 URL·근거 링크 블록
+    # 왼쪽: 흐름 본문(차트 사실 + 근거 ID, URL 없음) / 오른쪽: 통합 근거 레일(수집 근거 + 참고 URL)
     flow_col, url_col = st.columns([1.8, 1.0], gap="medium")
     with flow_col:
         with st.container(border=True):
@@ -1036,21 +1074,34 @@ if flow.get("sections"):
                 for line in sec["lines"]:
                     st.markdown(line)
     with url_col:
-        # 오른쪽은 고정 높이 스크롤 박스로 "URL 을 바-っと" 훑어볼 수 있게 한다.
+        # 오른쪽 고정 높이 스크롤 박스 — 종전의 「근거 레일」과 「참고 URL · 근거 링크」를 하나로 통합한다.
+        # 이 기간에 수집된 모든 근거(a.items)를 유형·수집 경로 배지와 원문 링크로 보여 주고,
+        # 흐름이 참조한 links 중 a.items 에 없는 id 가 있으면 뒤에 덧붙여 빠짐없이 보여 준다.
         with st.container(height=380, border=True):
-            st.markdown(tr(lang, "flow_links_title"))
-            st.caption(tr(lang, "flow_links_caption"))
-            _links = flow.get("links") or []
-            if not _links:
-                st.caption(tr(lang, "flow_links_empty"))
-            for lk in _links:
-                # 오른쪽 블록: [ID] 날짜 · 유형 — 제목 (URL 있으면 클릭 링크, 없으면 텍스트)
-                _type = lk.get("type_label") or lk.get("type") or ""
-                if (lk.get("url") or "").startswith("http"):
-                    _llabel = f"[{lk['id']}] {lk['date']} · {_type} — {lk['title']}"
-                    st.markdown(f"- [{_llabel}]({lk['url']})")
+            st.markdown(tr(lang, "rail_title", n=len(a.items)))
+            st.caption(tr(lang, "rail_caption"))
+            if news_notice:
+                st.caption(news_notice)
+            _evs = list(a.items)
+            _seen = {e["id"] for e in _evs}
+            for lk in (flow.get("links") or []):
+                if lk["id"] not in _seen:
+                    _evs.append(lk)
+                    _seen.add(lk["id"])
+            if not _evs:
+                st.caption(tr(lang, "rail_empty"))
+            for e in _evs:
+                _badge = TYPE_BADGE[lang].get(e.get("type"), e.get("type_label") or e.get("type") or "")
+                _origin = ORIGIN_LABEL[lang].get(e.get("origin"), "")
+                st.markdown(f"<span style='font-size:0.76rem;color:gray'>{_badge}"
+                            + (f" · {_origin}" if _origin else "")
+                            + "</span>", unsafe_allow_html=True)
+                e_title = core.ev_field(e, "title", lang)
+                if (e.get("url") or "").startswith("http"):
+                    st.markdown(f"- [{e['id']} · {e['date']} · {e_title}]({e['url']})")
                 else:
-                    st.markdown(f"- [{lk['id']}] {lk['date']} · {lk['title']}")
+                    st.caption(f"- {e['id']} · {e['date']} · {e_title} {tr(lang, 'no_link')}",
+                               help=tr(lang, "no_link_help"))
     if flow.get("timeline"):
         with st.expander(tr(lang, "flow_timeline"), expanded=False):
             phase_key = {"before": "phase_before", "on": "phase_on", "after": "phase_after"}
@@ -1192,14 +1243,7 @@ if st.button(tr(lang, "hypo_button"), type="primary", disabled=not hypo.strip())
     SS["hypo_result"] = core.check_hypothesis(hypo, a, lang=lang)
     SS["hypo_key"] = (a.ticker, a.start, a.end, lang)
 
-hr = None
-hk = SS.get("hypo_key")
-if isinstance(hk, tuple) and hk[:3] == (a.ticker, a.start, a.end) and SS.get("hypo_result"):
-    if (len(hk) >= 4 and hk[3] == lang) or len(hk) == 3:
-        hr = SS["hypo_result"]
-    elif (SS.get("hypo_text") or "").strip():
-        # 언어를 바꿨다면 같은 가설을 새 언어로 다시 대조해 보여 준다
-        hr = core.check_hypothesis(SS.get("hypo_text", ""), a, lang=lang)
+hr = current_hypothesis_result(a, lang)
 if hr:
     vic = core.VERDICT_EMOJI.get(hr["verdict"], "⚪")
     vlabel = hr.get("verdict_label") or core.verdict_label(hr["verdict"], lang)
@@ -1223,47 +1267,6 @@ if hr:
             st.markdown(f"- {it['id']} · {it['date']} · {it['title']}")
     for f in hr["facts"]:
         st.caption(f"· {f}")
-
-# ---------------------------------------------------------------- 문맥 Q&A
-st.divider()
-st.markdown(tr(lang, "qa_section"))
-SS.setdefault("qa_history", [])
-e1, e2, e3 = st.columns(3)
-if e1.button(tr(lang, "qa_ex1"), key="q1"):
-    SS["_q"] = tr(lang, "qa_ex1")
-if e2.button(tr(lang, "qa_ex2"), key="q2"):
-    SS["_q"] = tr(lang, "qa_ex2")
-if e3.button(tr(lang, "qa_ex3"), key="q3"):
-    SS["_q"] = tr(lang, "qa_ex3_q")
-
-if SS.get("_q"):
-    SS["qa_input"] = SS.pop("_q")
-with st.form("qa_form", clear_on_submit=True):
-    q = st.text_input(tr(lang, "qa_label"), key="qa_input",
-                      placeholder=tr(lang, "qa_placeholder"))
-    asked = st.form_submit_button(tr(lang, "qa_submit"))
-if asked and q.strip():
-    ans = core.run_qa(q, a, provider=effective_provider, api_key=effective_key or "",
-                      model=(SS.get("llm_model") or "").strip(),
-                      base_url=(SS.get("llm_base") or "").strip(),
-                      hypothesis=(hr or {}).get("verdict_label", (hr or {}).get("verdict", "")),
-                      lang=lang)
-    SS["qa_history"].insert(0, {"q": q, "window": f"{a.start}~{a.end}", **ans})
-
-for item in SS["qa_history"][:6]:
-    with st.container(border=True):
-        st.markdown(f"**Q. {item['q']}**　<span style='font-size:0.75rem;color:gray'>"
-                    f"{item.get('window', '')}</span>", unsafe_allow_html=True)
-        if item.get("in_scope"):
-            st.markdown(item["answer"])
-            if item.get("evidence_ids"):
-                note_txt = (tr(lang, "qa_ai_note") if item.get("mode") == "llm"
-                            else tr(lang, "qa_rules_note"))
-                st.caption(tr(lang, "qa_evidence_prefix") + " · ".join(item["evidence_ids"]) + note_txt)
-        else:
-            st.warning(item["answer"])
-        for w in item.get("warnings") or []:
-            st.caption(tr(lang, "verify_warn", w=w))
 
 # ---------------------------------------------------------------- 설계·한계
 st.divider()
