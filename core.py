@@ -1526,6 +1526,52 @@ DECOMP_WORDS = ("기업고유", "기업 고유", "분해", "베타", "기여도"
 
 DISCLOSURE_Q_WORDS = ("공시", "실적", "EDGAR", "8-K", "決算", "業績", "開示", "適時開示", "10-Q", "10-K", "有報")
 
+# 기간의 값 움직임·원인을 묻는 일반 표현(일본어·한국어). 과거 구간의 등락과 이유를 묻는 질문을 받는다.
+CAUSE_TREND_WORDS = (
+    # 日本語: 期間中の値動き・原因を尋ねる表現
+    "なぜ", "どうして", "なんで", "理由", "原因", "背景",
+    "上がった", "上がり", "上昇", "急騰", "下がった", "下がり", "下落", "急落",
+    "動き", "推移", "流れ", "へこ", "続落", "続伸",
+    # 韓国語
+    "왜", "이유", "원인", "배경", "올랐", "오르", "상승", "급등",
+    "내렸", "내리", "하락", "급락", "움직", "흐름", "추이",
+)
+
+# 원인·추이 질문에서 '이 구간'에 대한 말머리로 볼 수 있는 일반 어휘(다른 자산명을 걸러내기 위함)
+_QA_GENERIC_WORDS = CAUSE_TREND_WORDS + (
+    # 日本語
+    "期間", "今週", "今月", "最近", "現在", "今日", "昨日", "前後", "教え", "知り",
+    "説明", "経緯", "要因", "値動き", "株価", "銘柄", "動い", "どう", "何", "なぜ",
+    "この", "その", "あの", "こと", "ため", "もの", "ところ",
+    # 한국어
+    "구간", "기간", "계속", "이렇게", "많이", "무슨", "어떤", "때문", "동안", "안에",
+    "이후", "이전", "현재", "최근", "오늘", "어제", "설명", "알려", "궁금", "뭐",
+    "주가", "종목", "등락", "변화", "수익률", "기준", "어떻게",
+)
+
+
+def _unknown_topic_tokens(question: str, a: Analysis) -> list[str]:
+    """질문 토큰 중 이 구간의 근거·종목과 이어지지도 않고 일반 질문 어휘도 아닌 것.
+
+    예: '비트코인은 왜 올랐어?' 의 '비트코인은' 은 이 구간(종목·근거)과 무관하므로 범위 밖으로 본다.
+    """
+    qt = _tokens(question)
+    if not qt:
+        return []
+    known: set[str] = set()
+    for txt in (a.ticker, a.company, a.market_ticker, a.sector_ticker or ""):
+        known |= _tokens(txt)
+    for e in a.items:
+        known |= _tokens(f"{e['title']} {e['snippet']} {e.get('publisher', '')}")
+    unknown = []
+    for t in qt:
+        if any(g in t or t in g for g in _QA_GENERIC_WORDS):
+            continue
+        if any(t in k or k in t for k in known):
+            continue
+        unknown.append(t)
+    return unknown
+
 
 def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
     ja = lang == "ja"
@@ -1567,11 +1613,78 @@ def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
             "市場", "業種", "企業固有", "要因", "変動", "収益率", "出来高", "指数", "寄与",
             "market", "sector"} or (set(cats) & {"market", "sector"}):
         return {"in_scope": True, "kind": "decomposition", "ids": ["M1"]}
+    # 기간의 원인·값 움직임을 묻는 일반 질문: 이 구간의 종목·근거와 무관한 다른 자산명이 없으면 받는다
+    if any(w in q for w in CAUSE_TREND_WORDS) and not _unknown_topic_tokens(q, a):
+        return {"in_scope": True, "kind": "cause_summary", "ids": ["M1"]}
     return {"in_scope": False, "kind": "out_of_scope",
             "reason": ((f"この期間（{a.start}〜{a.end}）に収集した資料からは答えを見つけられません。 "
                         "自由な対話ではなく「この期間の根拠」に縛られた質問だけを受け付けます。") if ja else
                        (f"이 구간({a.start}~{a.end})에 수집된 자료에서 답을 찾을 수 없습니다. "
                         "자유 대화가 아니라 '이 구간의 근거'에 묶인 질문만 받습니다."))}
+
+
+def _rules_cause_summary(a: Analysis, lang: str = "ko") -> dict:
+    """구간 전체 수익률 · 최대 변동일 상대분해 · 수집 근거(공시 우선, 최대 4건) · 정직한 한계 문장."""
+    ja = lang == "ja"
+    stats = a.stats or {}
+    d = (a.decomp or {}).get("day") or {}
+    share = (a.decomp or {}).get("day_share") or {}
+    win = float(stats.get("window_return", 0.0))
+    bd = d.get("date") or a.focus_day
+    big = float(d.get("total", stats.get("big_ret", 0.0)))
+    top = (max(("mkt", "sec", "specific"), key=lambda k: share.get(k, 0.0))
+           if share else "specific")
+    if ja:
+        top_label = {"mkt": "市場要因", "sec": "業種要因", "specific": "企業固有"}[top]
+        summary = f"この期間（{a.start}〜{a.end}）の騰落率は {win:+.2f}% です。"
+        if d:
+            summary += (f" 最大変動日（{bd}）の変動は {big:+.2f}% で、相対分解は "
+                        f"市場要因 {d.get('mkt', 0):+.1f}pt（{share.get('mkt', 0)*100:.0f}%）、"
+                        f"業種要因 {d.get('sec', 0):+.1f}pt（{share.get('sec', 0)*100:.0f}%）、"
+                        f"企業固有 {d.get('specific', 0):+.1f}pt（{share.get('specific', 0)*100:.0f}%）です。"
+                        f"最も大きい部分は{top_label}です。")
+        else:
+            summary += f" 最大変動日（{bd}）の変動は {big:+.2f}% です。"
+    else:
+        top_label = {"mkt": "시장 요인", "sec": "업종 요인", "specific": "기업 고유"}[top]
+        summary = f"이 구간({a.start}~{a.end})의 누적 등락률은 {win:+.2f}%입니다."
+        if d:
+            summary += (f" 최대 변동일({bd})의 변동은 {big:+.2f}%로, 상대분해는 "
+                        f"시장 요인 {d.get('mkt', 0):+.1f}pt({share.get('mkt', 0)*100:.0f}%), "
+                        f"업종 요인 {d.get('sec', 0):+.1f}pt({share.get('sec', 0)*100:.0f}%), "
+                        f"기업 고유 {d.get('specific', 0):+.1f}pt({share.get('specific', 0)*100:.0f}%)입니다. "
+                        f"가장 큰 부분은 {top_label}입니다.")
+        else:
+            summary += f" 최대 변동일({bd})의 변동은 {big:+.2f}%입니다."
+
+    # 공시를 우선하고, 그다음 최대 변동일에 가까운 보도를 최대 4건 고른다(M1 은 따로 항상 포함).
+    ev = [e for e in a.items if e.get("type") in ("disclosure", "news")]
+    disc = sorted((e for e in ev if e["type"] == "disclosure"),
+                  key=lambda e: (abs((pd.Timestamp(e["date"]) - pd.Timestamp(a.focus_day)).days),
+                                 e["date"], e["id"]))
+    news = sorted((e for e in ev if e["type"] == "news"),
+                  key=lambda e: (abs((pd.Timestamp(e["date"]) - pd.Timestamp(a.focus_day)).days),
+                                 e["date"], e["id"]))
+    picked = (disc + news)[:4]
+    ids = ["M1"] + [e["id"] for e in picked]
+
+    blocks = [summary]
+    if picked:
+        lines = [("この期間に収集された主な根拠:" if ja else "이 구간에서 수집된 주요 근거:")]
+        lines += [f"[{e['id']}] {e['date']} · {type_label(e['type'], lang)} · {ev_field(e, 'title', lang)}"
+                  for e in picked]
+        blocks.append("\n".join(lines))
+    else:
+        blocks.append("この期間に収集された開示・報道はありません。" if ja
+                      else "이 구간에서 수집된 공시·보도가 없습니다.")
+    if a.abstain or not picked:
+        blocks.append(
+            "この期間に取得できた開示・報道が乏しいため（または市場全体要因が大きいため）、"
+            "根拠から断定できる原因は限られます。" if ja else
+            "이 기간에 확보한 공시·보도가 적기 때문에(또는 시장 전체 요인이 크기 때문에) "
+            "근거만으로 단정할 수 있는 원인은 제한됩니다.")
+    return {"in_scope": True, "answer": "\n\n".join(blocks), "evidence_ids": ids,
+            "kind": "cause_summary", "mode": "rules"}
 
 
 def rules_qa(question: str, a: Analysis, lang: str = "ko") -> dict:
@@ -1580,6 +1693,10 @@ def rules_qa(question: str, a: Analysis, lang: str = "ko") -> dict:
     if not scope["in_scope"]:
         return {"in_scope": False, "answer": scope["reason"], "evidence_ids": [],
                 "kind": scope["kind"], "mode": "rules"}
+    if scope["kind"] == "cause_summary":
+        out = _rules_cause_summary(a, lang=lang)
+        out["scope"] = scope
+        return out
     if scope["kind"] == "decomposition" and scope.get("ids") == ["M1"]:
         d = (a.decomp or {}).get("day") or {}
         share = (a.decomp or {}).get("day_share", {})

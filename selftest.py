@@ -212,6 +212,25 @@ q_disc = core.run_qa("이 구간에 실적 공시가 있었나?", nv)
 check("공시 질문에 공시 상태를 답함", "공시" in q_disc["answer"], q_disc["answer"][:80])
 check("모든 Q&A 근거 id 실재",
       all(i in nv.by_id() for i in q_sec["evidence_ids"] + q_dec["evidence_ids"]))
+q_cause_ko = core.run_qa("왜 이 구간 계속 올랐나요?", ts)
+check("ko 원인·추이 질문 → in_scope + 분해·근거 답변",
+      q_cause_ko["in_scope"] and q_cause_ko["kind"] == "cause_summary"
+      and "+18.84" in q_cause_ko["answer"] and "2024-10-24" in q_cause_ko["answer"]
+      and "+21.92" in q_cause_ko["answer"] and "기업 고유" in q_cause_ko["answer"]
+      and "[T1]" in q_cause_ko["answer"] and "M1" in q_cause_ko["evidence_ids"]
+      and all(i in ts.by_id() for i in q_cause_ko["evidence_ids"]),
+      (q_cause_ko.get("kind"), q_cause_ko.get("evidence_ids"), q_cause_ko["answer"][:120]))
+q_cause_ko_down = core.run_qa("왜 계속 내리나요", nv)
+check("ko '왜 계속 내리나요' 는 경계 오탐 없이 원인 요약",
+      q_cause_ko_down["in_scope"] and q_cause_ko_down["kind"] == "cause_summary",
+      (q_cause_ko_down.get("in_scope"), q_cause_ko_down.get("kind")))
+check("ko '내일 오를까?' 는 계속 boundary 로 거부",
+      core.run_qa("내일 오를까?", nv).get("kind") == "boundary")
+q_cause_abs = core.run_qa("왜 이 구간 계속 내렸나요?", absent)
+check("원인·추이 질문: 근거 부족 구간은 한계 문장을 정직하게 표기",
+      q_cause_abs["in_scope"] and q_cause_abs["evidence_ids"] == ["M1"]
+      and "단정할 수 있는 원인은 제한됩니다" in q_cause_abs["answer"],
+      (q_cause_abs.get("evidence_ids"), q_cause_abs["answer"][:120]))
 
 # ---------------------------------------------------------------- 9. 케이스북
 section("9. 케이스북(SQLite · JSON)")
@@ -383,8 +402,23 @@ q_rate_ja = core.run_qa("金利の影響は？", nv, lang="ja")
 check("ja '金利' 질문(구간에 근거 없음) → 범위 밖 거부를 일본어로",
       not q_rate_ja["in_scope"] and "見つけられません" in q_rate_ja["answer"],
       q_rate_ja["answer"][:40])
+q_cause_ja = core.run_qa("どうしてこの期間上がり続けているのですか？", nv, lang="ja")
+check("ja 원인·추이 질문 → in_scope + 분해·근거 답변",
+      q_cause_ja["in_scope"] and q_cause_ja["kind"] == "cause_summary"
+      and "-4.47" in q_cause_ja["answer"] and "2025-01-27" in q_cause_ja["answer"]
+      and "-16.97" in q_cause_ja["answer"] and "企業固有" in q_cause_ja["answer"]
+      and "[E1]" in q_cause_ja["answer"] and "M1" in q_cause_ja["evidence_ids"]
+      and all(i in nv.by_id() for i in q_cause_ja["evidence_ids"]),
+      (q_cause_ja.get("kind"), q_cause_ja.get("evidence_ids"), q_cause_ja["answer"][:120]))
+check("ja '明日上がる？' 는 계속 boundary 로 거부",
+      core.run_qa("明日上がる？", nv, lang="ja").get("kind") == "boundary")
+check("ja 과거 등락 표현은 boundary 로 오탐하지 않음",
+      all(core.qa_scope(x, nv, lang="ja")["kind"] == "cause_summary"
+          for x in ("上がり続けている理由は？", "下がり続けている理由は？", "上がった理由を教えて", "下がった原因は？")),
+      [core.qa_scope(x, nv, lang="ja").get("kind")
+       for x in ("上がり続けている理由は？", "下がり続けている理由は？", "上がった理由を教えて", "下がった原因は？")])
 check("모든 ja Q&A 근거 id 실재",
-      all(i in nv.by_id() for i in q_sec_ja["evidence_ids"] + q_dec_ja["evidence_ids"] + q_ai_ja["evidence_ids"]))
+      all(i in nv.by_id() for i in q_sec_ja["evidence_ids"] + q_dec_ja["evidence_ids"] + q_ai_ja["evidence_ids"] + q_cause_ja["evidence_ids"]))
 
 # ---------------------------------------------------------------- 11.5 선택 파싱·날짜 표기
 section("11.5 구간 선택 파싱(box/points) · 최대 변동일 날짜 표기")
