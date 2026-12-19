@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sys
@@ -623,6 +624,11 @@ def _init_ss(**kw):
 _today_u = _dt.date.today()
 _ss0 = _init_ss()
 check("초기 상태 data_mode 기본값 = live", _ss0.get("data_mode") == "live", _ss0.get("data_mode"))
+check("초기 상태 llm_enabled 기본값 = True(키·제공자를 넣으면 바로 LLM 동작)",
+      _ss0.get("llm_enabled") is True, _ss0.get("llm_enabled"))
+check("llm_enabled=False 는 유지 · 이상한 값은 True 로 복원",
+      _init_ss(llm_enabled=False).get("llm_enabled") is False
+      and _init_ss(llm_enabled="off").get("llm_enabled") is True)
 check("data_mode='demo' 를 명시하면 demo 유지",
       _init_ss(data_mode="demo").get("data_mode") == "demo")
 check("data_mode 옛 라벨 정규화: 데모→demo, 라이브→live",
@@ -838,6 +844,29 @@ check("앱 소스: 오른쪽 URL 블록은 고정 높이 스크롤 박스(height
 check("앱 소스: 케이스북 저장·탭 UI 제거(st.tabs·save_case 없음)",
       "st.tabs(" not in app_src and "save_case" not in app_src
       and "save_section" not in app_src and "tab_case" not in app_src)
+
+# ---------------------------------------------------------------- 11.9 LLM 토글 · 판정 방식 표시(소스)
+section("11.9 LLM 온/오프 토글 · 현재 판정 방식 표시(소스)")
+check("앱 소스: 사이드바에 LLM 토글(key='llm_enabled') · status_slot(st.empty) · 렌더 함수",
+      'st.toggle(tr(lang, "llm_toggle"), key="llm_enabled"' in app_src
+      and "status_slot = st.empty()" in app_src
+      and "def judgement_status_lines(" in app_src
+      and "def render_judgement_status(" in app_src
+      and 'render_judgement_status(status_slot, lang, res["meta"]' in app_src)
+check("앱 소스: 토글 OFF 면 provider/key 를 비워 LLM 호출을 막는다(입력 설정은 유지)",
+      "effective_provider = provider if llm_enabled else None" in app_src
+      and 'effective_key = key if llm_enabled else ""' in app_src
+      and 'core.run_judgement(a, provider=effective_provider, api_key=effective_key or ""' in app_src
+      and 'core.run_qa(q, a, provider=effective_provider, api_key=effective_key or ""' in app_src)
+check("앱 소스: ko/ja 토글·상태 문구(LLM 사용/LLMを使う · 캐시 · 규칙 · LLM 실패 폴백) 존재",
+      all(s in app_src for s in (
+          '"llm_toggle": "LLM 사용"', '"llm_toggle": "LLMを使う"',
+          '"status_llm": ', '"status_cached": ', '"status_rules_fallback": ',
+          '"status_rules_off": "⚪ 판정 방식: 규칙 (LLM 끔)"',
+          '"status_rules_off": "⚪ 判定方式: ルール（LLMオフ）"',
+          '🟢 판정 방식: LLM', '🟢 判定方式: LLM',
+          '🔵 판정 방식: 사전 생성 캐시 (preset)', '🔵 判定方式: 事前作成キャッシュ (preset)',
+          'LLM 실패 → 자동 폴백', 'LLM失敗 → 自動フォールバック')))
 
 # ---------------------------------------------------------------- 12. 앱 기동
 if "--fast" not in sys.argv:
@@ -1167,6 +1196,131 @@ if "--fast" not in sys.argv:
               len(at_ja_c.exception) == 0
               and abs((at_ja_c.session_state["win0"] - (today - _dt.timedelta(days=180))).days) <= 4,
               (at_ja_c.session_state.get("win0"), [e.value for e in at_ja_c.exception]))
+
+        # --- 16. LLM 온/오프 토글 · 현재 판정 방식 표시
+        section("16. LLM 온/오프 토글 · 현재 판정 방식 표시(AppTest)")
+        from unittest.mock import patch as _patch
+
+        def _sidebar_md(at_obj):
+            return " ".join(m.value for m in at_obj.sidebar.markdown)
+
+        def _toggle(at_obj):
+            return next(t for t in at_obj.toggle if t.key == "llm_enabled")
+
+        at_tg = AppTest.from_file("app.py", default_timeout=180)
+        at_tg.session_state["data_mode"] = "demo"
+        at_tg.run()
+        check("16-1 사이드바에 LLM 토글 존재 · 기본값 ON · ko 라벨 'LLM 사용'",
+              len(at_tg.exception) == 0
+              and any(t.key == "llm_enabled" for t in at_tg.toggle)
+              and _toggle(at_tg).value is True
+              and _toggle(at_tg).label == "LLM 사용",
+              ([(t.key, t.label, t.value) for t in at_tg.toggle],
+               [e.value for e in at_tg.exception]))
+        check("16-2 기본(LLM 미설정·사전 생성 답변) 상태에서 '🔵 판정 방식: 사전 생성 캐시 (preset)' 표시",
+              "🔵 판정 방식: 사전 생성 캐시 (preset)" in _sidebar_md(at_tg),
+              [m.value[:90] for m in at_tg.sidebar.markdown])
+        _toggle(at_tg).set_value(False)
+        at_tg.run()
+        check("16-3 토글 OFF(프리셋 캐시 사용) → '사전 생성 캐시 (preset) (LLM 끔)' 표시 · 예외 0",
+              len(at_tg.exception) == 0
+              and _toggle(at_tg).value is False
+              and "🔵 판정 방식: 사전 생성 캐시 (preset) (LLM 끔)" in _sidebar_md(at_tg),
+              (_toggle(at_tg).value, [m.value[:90] for m in at_tg.sidebar.markdown],
+               [e.value for e in at_tg.exception]))
+        at_tg.checkbox(key="llm_prefer_cached").set_value(False)
+        at_tg.run()
+        check("16-4 토글 OFF + 사전 생성 답변 끔 → '⚪ 판정 방식: 규칙 (LLM 끔)' · 실제 판정도 rules",
+              len(at_tg.exception) == 0
+              and "⚪ 판정 방식: 규칙 (LLM 끔)" in _sidebar_md(at_tg)
+              and any("판정 방식 rules" in c.value for c in at_tg.caption),
+              ([m.value[:90] for m in at_tg.sidebar.markdown],
+               [c.value[:80] for c in at_tg.caption], [e.value for e in at_tg.exception]))
+
+        _cached_nv = core.load_preset("NVDA_2025-01")["answer_cached"]
+        _llm_meta = {"model": "gemini-2.5-flash", "cached": False, "provider": "gemini"}
+        with _patch.object(core.llm_mod, "call_json",
+                           return_value=(copy.deepcopy(_cached_nv), dict(_llm_meta))) as _mock_llm:
+            at_llm = AppTest.from_file("app.py", default_timeout=180)
+            at_llm.session_state["data_mode"] = "demo"
+            at_llm.session_state["llm_provider"] = "gemini"
+            at_llm.session_state["llm_key"] = "dummy-key"
+            at_llm.session_state["llm_prefer_cached"] = False
+            at_llm.run()
+            check("16-5 LLM ON + Gemini 키 → '🟢 판정 방식: LLM (gemini / gemini-2.5-flash)' · 실제 호출 1회",
+                  len(at_llm.exception) == 0 and _mock_llm.call_count == 1
+                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash)" in _sidebar_md(at_llm),
+                  (_mock_llm.call_count, [m.value[:90] for m in at_llm.sidebar.markdown],
+                   [e.value for e in at_llm.exception]))
+            _toggle(at_llm).set_value(False)
+            at_llm.run()
+            check("16-6 토글 OFF → 키·제공자 유지한 채 룰 모드(추가 호출 0) · '⚪ 판정 방식: 규칙 (LLM 끔)' + OFF 힌트",
+                  len(at_llm.exception) == 0 and _mock_llm.call_count == 1
+                  and at_llm.session_state["llm_key"] == "dummy-key"
+                  and at_llm.session_state["llm_provider"] == "gemini"
+                  and "⚪ 판정 방식: 규칙 (LLM 끔)" in _sidebar_md(at_llm)
+                  and "LLM 토글이 꺼져 있어" in " ".join(c.value for c in at_llm.sidebar.caption)
+                  and any("판정 방식 rules" in c.value for c in at_llm.caption),
+                  (_mock_llm.call_count, at_llm.session_state.get("llm_key"),
+                   [m.value[:90] for m in at_llm.sidebar.markdown],
+                   [c.value[:70] for c in at_llm.sidebar.caption],
+                   [e.value for e in at_llm.exception]))
+            _toggle(at_llm).set_value(True)
+            at_llm.run()
+            check("16-7 다시 토글 ON → 즉시 LLM 모드 복귀(호출 2회째) · '🟢 판정 방식: LLM' 표시",
+                  len(at_llm.exception) == 0 and _mock_llm.call_count == 2
+                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash)" in _sidebar_md(at_llm),
+                  (_mock_llm.call_count, [m.value[:90] for m in at_llm.sidebar.markdown],
+                   [e.value for e in at_llm.exception]))
+            _mock_llm.return_value = (copy.deepcopy(_cached_nv),
+                                      {"model": "gemini-2.5-flash", "cached": True,
+                                       "provider": "gemini"})
+            at_llm.run()
+            check("16-8 LLM 응답이 캐시에서 온 경우 '· 응답 캐시' 표시",
+                  len(at_llm.exception) == 0
+                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash) · 응답 캐시" in _sidebar_md(at_llm),
+                  [m.value[:110] for m in at_llm.sidebar.markdown])
+
+        with _patch.object(core.llm_mod, "call_json",
+                           side_effect=RuntimeError("Gemini HTTP 400: bad key")):
+            at_err = AppTest.from_file("app.py", default_timeout=180)
+            at_err.session_state["data_mode"] = "demo"
+            at_err.session_state["ui_lang"] = "日本語"
+            at_err.session_state["llm_provider"] = "gemini"
+            at_err.session_state["llm_key"] = "dummy-key"
+            at_err.session_state["llm_prefer_cached"] = False
+            at_err.run()
+            _err_md = _sidebar_md(at_err)
+            check("16-9 LLM 실패 → 자동 폴백: '🟡 判定方式: ルール（LLM失敗 → 自動フォールバック）' + 오류 이유 표시(ja)",
+                  len(at_err.exception) == 0
+                  and "🟡 判定方式: ルール（LLM失敗 → 自動フォールバック）" in _err_md
+                  and "LLMエラー: RuntimeError: Gemini HTTP 400: bad key" in _err_md,
+                  ([m.value[:140] for m in at_err.sidebar.markdown],
+                   [e.value for e in at_err.exception]))
+            check("16-10 ja 토글 라벨 'LLMを使う' · 기본 ON",
+                  _toggle(at_err).label == "LLMを使う" and _toggle(at_err).value is True,
+                  (_toggle(at_err).label, _toggle(at_err).value))
+            _toggle(at_err).set_value(False)
+            at_err.run()
+            check("16-11 ja 토글 OFF → '⚪ 判定方式: ルール（LLMオフ）' + OFF 힌트",
+                  len(at_err.exception) == 0
+                  and "⚪ 判定方式: ルール（LLMオフ）" in _sidebar_md(at_err)
+                  and "LLMトグルがオフのため" in " ".join(c.value for c in at_err.sidebar.caption),
+                  ([m.value[:110] for m in at_err.sidebar.markdown],
+                   [c.value[:60] for c in at_err.sidebar.caption],
+                   [e.value for e in at_err.exception]))
+
+        at_unset = AppTest.from_file("app.py", default_timeout=180)
+        at_unset.session_state["data_mode"] = "demo"
+        at_unset.session_state["ui_lang"] = "日本語"
+        at_unset.session_state["llm_prefer_cached"] = False
+        at_unset.run()
+        check("16-12 토글 ON·제공자 미설정 → '⚪ 判定方式: ルール（LLM未設定）' + 프로바이더/키 안내 힌트(ja)",
+              len(at_unset.exception) == 0
+              and "⚪ 判定方式: ルール（LLM未設定）" in _sidebar_md(at_unset)
+              and "プロバイダーを選び API キーを入れると" in _sidebar_md(at_unset),
+              ([m.value[:140] for m in at_unset.sidebar.markdown],
+               [e.value for e in at_unset.exception]))
     except Exception as exc:  # AppTest 미지원 환경
         print("SKIP AppTest:", type(exc).__name__, exc)
 

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -93,6 +94,20 @@ T: dict[str, dict[str, str]] = {
         "llm_base": "base URL (OpenAI 호환 전용)",
         "llm_prefer_cached": "프리셋의 사전 생성 답변 사용",
         "llm_prefer_help": "데모에서 LLM 없이도 완성된 답변을 보여 줍니다",
+        "llm_toggle": "LLM 사용",
+        "llm_toggle_help": "끄면 API 키를 지우지 않고 바로 규칙 기반 판정으로 전환합니다(설정은 유지).",
+        "llm_toggle_off_hint": "⚠ LLM 토글이 꺼져 있어 설정한 제공자·키를 쓰지 않습니다.",
+        "status_pending": "⚪ 판정 방식: 계산 중…",
+        "status_llm": "🟢 판정 방식: LLM ({detail}){suffix}",
+        "status_llm_cache_suffix": " · 응답 캐시",
+        "status_cached": "🔵 판정 방식: 사전 생성 캐시 (preset){suffix}",
+        "status_rules_fallback": "🟡 판정 방식: 규칙 (LLM 실패 → 자동 폴백)",
+        "status_error": "LLM 오류: {err}",
+        "status_rules_off": "⚪ 판정 방식: 규칙 (LLM 끔)",
+        "status_rules_unset": "⚪ 판정 방식: 규칙 (LLM 미설정)",
+        "llm_off_suffix": " (LLM 끔)",
+        "status_unset_hint": "「LLM 판정 (선택)」에서 제공자를 고르고 API 키를 입력하면 LLM 이 켜집니다.",
+        "status_error_trunc": "…",
         "data_credit": "데이터: yfinance(가격) · SEC EDGAR(공시) · GDELT(보도)",
         "grounded_caption": "LLM 없이도 규칙 기반으로 동작합니다 (Grounded-First)",
         "price_error": "가격 데이터를 불러오지 못했습니다: {exc}",
@@ -242,6 +257,20 @@ T: dict[str, dict[str, str]] = {
         "llm_base": "base URL（OpenAI 互換専用）",
         "llm_prefer_cached": "プリセットの事前生成回答を使う",
         "llm_prefer_help": "デモでは LLM なしでも完成した回答を表示します",
+        "llm_toggle": "LLMを使う",
+        "llm_toggle_help": "オフにするとAPIキーを消さずにすぐルールベース判定へ切り替えます（設定は保持）。",
+        "llm_toggle_off_hint": "⚠ LLMトグルがオフのため、設定したプロバイダー・キーは使っていません。",
+        "status_pending": "⚪ 判定方式: 計算中…",
+        "status_llm": "🟢 判定方式: LLM ({detail}){suffix}",
+        "status_llm_cache_suffix": " · 応答キャッシュ",
+        "status_cached": "🔵 判定方式: 事前作成キャッシュ (preset){suffix}",
+        "status_rules_fallback": "🟡 判定方式: ルール（LLM失敗 → 自動フォールバック）",
+        "status_error": "LLMエラー: {err}",
+        "status_rules_off": "⚪ 判定方式: ルール（LLMオフ）",
+        "status_rules_unset": "⚪ 判定方式: ルール（LLM未設定）",
+        "llm_off_suffix": "（LLMオフ）",
+        "status_unset_hint": "「LLM 判定（任意）」でプロバイダーを選び API キーを入れると LLM が使えます。",
+        "status_error_trunc": "…",
         "data_credit": "データ: yfinance（価格）· SEC EDGAR（開示）· GDELT（報道）",
         "grounded_caption": "LLM なしでもルールベースで動作します（Grounded-First）",
         "price_error": "価格データを読み込めませんでした: {exc}",
@@ -354,6 +383,51 @@ def tr(lang: str, key: str, **kw) -> str:
     table = T.get(lang, T["ko"])
     s = table.get(key) or T["ko"].get(key, key)
     return s.format(**kw) if kw else s
+
+
+# ---------------------------------------------------------------- 판정 방식 상태 표시
+STATUS_ERROR_MAX = 160
+
+
+def judgement_status_lines(lang: str, meta: dict, llm_enabled: bool, provider,
+                           has_key: bool) -> tuple[str, str, str]:
+    """사이드바에 표시할 현재 판정 방식 줄을 (본문, 오류 상세, 힌트)로 돌려준다.
+
+    mode: llm(모델·캐시 여부) / cached(사전 생성 답변) / rules(LLM 실패 → 폴백,
+    LLM 오프, LLM 미설정) 네 갈래로 구분한다.
+    """
+    meta = meta or {}
+    mode = meta.get("mode")
+    err = meta.get("error")
+    if mode == "llm":
+        detail = " / ".join(x for x in ((provider or ""), (meta.get("model") or "")) if x)
+        suffix = tr(lang, "status_llm_cache_suffix") if meta.get("cached") else ""
+        return tr(lang, "status_llm", detail=detail, suffix=suffix), "", ""
+    if mode == "cached":
+        suffix = "" if llm_enabled else tr(lang, "llm_off_suffix")
+        return tr(lang, "status_cached", suffix=suffix), "", ""
+    if err:
+        e = str(err)
+        if len(e) > STATUS_ERROR_MAX:
+            e = e[:STATUS_ERROR_MAX] + tr(lang, "status_error_trunc")
+        return tr(lang, "status_rules_fallback"), tr(lang, "status_error", err=e), ""
+    if not llm_enabled:
+        return tr(lang, "status_rules_off"), "", ""
+    if provider in (None, "none") or not has_key:
+        return tr(lang, "status_rules_unset"), "", tr(lang, "status_unset_hint")
+    return tr(lang, "status_rules_off"), "", ""
+
+
+def render_judgement_status(slot, lang: str, meta: dict, llm_enabled: bool,
+                            provider, has_key: bool) -> None:
+    """st.empty() 플레이스홀더는 매 호출이 내용을 대체하므로 한 번의 markdown 으로 모두 그린다."""
+    line, detail, hint = judgement_status_lines(lang, meta, llm_enabled, provider, has_key)
+    parts = [f"**{line}**"]
+    for extra in (detail, hint):
+        if extra:
+            parts.append("<span style='font-size:0.78rem;color:gray'>"
+                         f"{html.escape(extra)}</span>")
+    slot.markdown("  \n".join(parts), unsafe_allow_html=True)
 
 
 TYPE_BADGE = {
@@ -506,6 +580,9 @@ def init_state() -> None:
         ss["data_mode"] = normalize_data_mode(ss.get("data_mode"))
     if ss.get("llm_provider") not in LLM_PROVIDER_KEYS:
         ss["llm_provider"] = "none"
+    # LLM 온/오프 토글 — 기본 켬(키·제공자를 넣으면 바로 동작). 끄면 설정은 유지한 채 규칙/캐시만 쓴다.
+    if not isinstance(ss.get("llm_enabled"), bool):
+        ss["llm_enabled"] = True
     ss.setdefault("ticker_custom", "NVDA")
     ss.setdefault("market_custom", "^IXIC")
     ss.setdefault("sector_custom", "")
@@ -576,6 +653,15 @@ with st.sidebar:
                     help=tr(lang, "mode_help"))
     allow_net = mode == "live"
 
+    # LLM 온/오프 토글 + 현재 판정 방식 표시(판정 결과가 나온 뒤 status_slot 을 채운다)
+    llm_enabled = st.toggle(tr(lang, "llm_toggle"), key="llm_enabled",
+                            help=tr(lang, "llm_toggle_help"))
+    status_slot = st.empty()
+    status_slot.markdown(f"**{tr(lang, 'status_pending')}**")
+    if not llm_enabled and ((SS.get("llm_provider") or "none") != "none"
+                            or (SS.get("llm_key") or "").strip()):
+        st.caption(tr(lang, "llm_toggle_off_hint"))
+
     st.selectbox(tr(lang, "case"), PRESET_KEYS, key="preset_sel",
                  format_func=lambda k: tr(lang, f"preset_{k}"))
 
@@ -639,6 +725,7 @@ with st.sidebar:
         st.text_input(tr(lang, "llm_base"), key="llm_base",
                       placeholder="https://api.openai.com/v1")
         prefer_cached = st.checkbox(tr(lang, "llm_prefer_cached"), value=True,
+                                    key="llm_prefer_cached",
                                     help=tr(lang, "llm_prefer_help"))
     st.divider()
     st.caption(tr(lang, "data_credit"))
@@ -647,6 +734,10 @@ with st.sidebar:
 
 provider = {"none": None, "gemini": "gemini", "openai": "openai"}[prov_tok]
 key = (SS.get("llm_key") or "").strip() or (llm_mod.key_from_env(provider) if provider else "")
+# 토글이 꺼져 있으면 키를 지우지 않고 이번 실행에서만 LLM 호출을 막는다(설정은 세션에 그대로 남는다)
+llm_enabled = bool(SS.get("llm_enabled", True))
+effective_provider = provider if llm_enabled else None
+effective_key = key if llm_enabled else ""
 
 # ---------------------------------------------------------------- 가격
 try:
@@ -779,11 +870,14 @@ if allow_net:
         _URL_HEALTH.update(core.url_health([{"url": u} for u in todo]))
     health = {u: _URL_HEALTH.get(u, "error") for u in urls}
 
-res = core.run_judgement(a, provider=provider, api_key=key or "",
+res = core.run_judgement(a, provider=effective_provider, api_key=effective_key or "",
                          model=(SS.get("llm_model") or "").strip(),
                          base_url=(SS.get("llm_base") or "").strip(),
                          allow_network=allow_net, prefer_cached=prefer_cached,
                          url_check=health, lang=lang)
+# 사이드바의 판정 방식 표시를 실제 결과(mode·모델·오류)로 채운다
+render_judgement_status(status_slot, lang, res["meta"], llm_enabled,
+                        effective_provider, bool(effective_key))
 
 # 근거 레일(차트 옆)
 with right:
@@ -1043,7 +1137,7 @@ with st.form("qa_form", clear_on_submit=True):
                       placeholder=tr(lang, "qa_placeholder"))
     asked = st.form_submit_button(tr(lang, "qa_submit"))
 if asked and q.strip():
-    ans = core.run_qa(q, a, provider=provider, api_key=key or "",
+    ans = core.run_qa(q, a, provider=effective_provider, api_key=effective_key or "",
                       model=(SS.get("llm_model") or "").strip(),
                       base_url=(SS.get("llm_base") or "").strip(),
                       hypothesis=(hr or {}).get("verdict_label", (hr or {}).get("verdict", "")),
