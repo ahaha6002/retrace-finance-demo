@@ -48,7 +48,7 @@ def call_json(prompt: str, provider: str = "gemini", api_key: str = "",
     provider = (provider or "gemini").lower()
     if not api_key:
         raise LLMError("API 키가 없습니다")
-    model = model or ("gemini-2.5-flash" if provider == "gemini" else "gpt-4o-mini")
+    model = model or ("gemini-3.5-flash-lite" if provider == "gemini" else "gpt-4o-mini")
     if use_cache:
         p = _cache_path(prompt, f"{provider}:{model}")
         if p.exists():
@@ -143,7 +143,7 @@ def test_connection(provider: str, api_key: str, model: str = "",
                 "message": (f"不明なプロバイダーです: {provider}" if ja
                             else f"알 수 없는 제공자입니다: {provider}")}
     if provider == "gemini":
-        model = model or "gemini-2.5-flash"
+        model = model or "gemini-3.5-flash-lite"
     else:
         model = model or "gpt-4o-mini"
     try:

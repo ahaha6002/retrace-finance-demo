@@ -405,12 +405,12 @@ _gem_ok = _mock_http(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]
 with patch("requests.post", return_value=_gem_ok) as _post:
     _tc_gem = llm_mod.test_connection("gemini", "gem-key")
 _call = _post.call_args
-check("test_connection: Gemini 200 → ok=True · 기본 모델 gemini-2.5-flash · 메시지 OK",
+check("test_connection: Gemini 200 → ok=True · 기본 모델 gemini-3.5-flash-lite · 메시지 OK",
       _tc_gem["ok"] is True and _tc_gem["provider"] == "gemini"
-      and _tc_gem["model"] == "gemini-2.5-flash" and _tc_gem["message"] == "OK", _tc_gem)
+      and _tc_gem["model"] == "gemini-3.5-flash-lite" and _tc_gem["message"] == "OK", _tc_gem)
 check("test_connection: Gemini 요청 URL·key 파라미터·경량 설정(maxOutputTokens 8, temperature 0.0)",
       _call.args[0] == ("https://generativelanguage.googleapis.com/v1beta/models/"
-                        "gemini-2.5-flash:generateContent")
+                        "gemini-3.5-flash-lite:generateContent")
       and _call.kwargs["params"] == {"key": "gem-key"}
       and _call.kwargs["json"]["generationConfig"] == {"maxOutputTokens": 8, "temperature": 0.0}
       and _call.kwargs["json"]["contents"][0]["parts"][0]["text"] == "Reply with OK"
@@ -431,7 +431,7 @@ with patch("requests.post", return_value=_mock_http(400, _gem_bad_json, text='{"
     _tc_gemb = llm_mod.test_connection("gemini", "bad-key")
 check("test_connection: Gemini 400 → ok=False · JSON error.message 표시('Gemini HTTP 400: ...')",
       _tc_gemb["ok"] is False and _tc_gemb["provider"] == "gemini"
-      and _tc_gemb["model"] == "gemini-2.5-flash"
+      and _tc_gemb["model"] == "gemini-3.5-flash-lite"
       and _tc_gemb["message"] == "Gemini HTTP 400: API key not valid. Please pass a valid API key.",
       _tc_gemb)
 _gem_bad_txt = _mock_http(403, text="Forbidden: " + "x" * 300, json_error=True)
@@ -536,7 +536,7 @@ check("ja 프롬프트: 일본어 출력 지시 + label 내부값 유지",
       "日本語" in p_ja and core.LABEL_FACT in p_ja and "label" in p_ja)
 check("ko/ja 프롬프트가 달라 LLM 캐시가 언어별로 분리됨",
       p_ko != p_ja and "한국어" in p_ko
-      and llm_mod._cache_path(p_ko, "gemini:gemini-2.5-flash") != llm_mod._cache_path(p_ja, "gemini:gemini-2.5-flash"))
+      and llm_mod._cache_path(p_ko, "gemini:gemini-3.5-flash-lite") != llm_mod._cache_path(p_ja, "gemini:gemini-3.5-flash-lite"))
 check("ja 프롬프트에 구간·근거 id 포함",
       nv.start in p_ja and nv.end in p_ja and all(e["id"] in p_ja for e in nv.items))
 check("ja 프롬프트에 근거 id 전부 포함", all(e["id"] in p_ja for e in nv.items))
@@ -1360,7 +1360,7 @@ if "--fast" not in sys.argv:
                [c.value[:80] for c in at_tg.caption], [e.value for e in at_tg.exception]))
 
         _cached_nv = core.load_preset("NVDA_2025-01")["answer_cached"]
-        _llm_meta = {"model": "gemini-2.5-flash", "cached": False, "provider": "gemini"}
+        _llm_meta = {"model": "gemini-3.5-flash-lite", "cached": False, "provider": "gemini"}
         with _patch.object(core.llm_mod, "call_json",
                            return_value=(copy.deepcopy(_cached_nv), dict(_llm_meta))) as _mock_llm:
             at_llm = AppTest.from_file("app.py", default_timeout=180)
@@ -1369,9 +1369,9 @@ if "--fast" not in sys.argv:
             at_llm.session_state["llm_key"] = "dummy-key"
             at_llm.session_state["llm_prefer_cached"] = False
             at_llm.run()
-            check("16-5 LLM ON + Gemini 키 → '🟢 판정 방식: LLM (gemini / gemini-2.5-flash)' · 실제 호출 1회",
+            check("16-5 LLM ON + Gemini 키 → '🟢 판정 방식: LLM (gemini / gemini-3.5-flash-lite)' · 실제 호출 1회",
                   len(at_llm.exception) == 0 and _mock_llm.call_count == 1
-                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash)" in _sidebar_md(at_llm),
+                  and "🟢 판정 방식: LLM (gemini / gemini-3.5-flash-lite)" in _sidebar_md(at_llm),
                   (_mock_llm.call_count, [m.value[:90] for m in at_llm.sidebar.markdown],
                    [e.value for e in at_llm.exception]))
             _toggle(at_llm).set_value(False)
@@ -1391,16 +1391,16 @@ if "--fast" not in sys.argv:
             at_llm.run()
             check("16-7 다시 토글 ON → 즉시 LLM 모드 복귀(호출 2회째) · '🟢 판정 방식: LLM' 표시",
                   len(at_llm.exception) == 0 and _mock_llm.call_count == 2
-                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash)" in _sidebar_md(at_llm),
+                  and "🟢 판정 방식: LLM (gemini / gemini-3.5-flash-lite)" in _sidebar_md(at_llm),
                   (_mock_llm.call_count, [m.value[:90] for m in at_llm.sidebar.markdown],
                    [e.value for e in at_llm.exception]))
             _mock_llm.return_value = (copy.deepcopy(_cached_nv),
-                                      {"model": "gemini-2.5-flash", "cached": True,
+                                      {"model": "gemini-3.5-flash-lite", "cached": True,
                                        "provider": "gemini"})
             at_llm.run()
             check("16-8 LLM 응답이 캐시에서 온 경우 '· 응답 캐시' 표시",
                   len(at_llm.exception) == 0
-                  and "🟢 판정 방식: LLM (gemini / gemini-2.5-flash) · 응답 캐시" in _sidebar_md(at_llm),
+                  and "🟢 판정 방식: LLM (gemini / gemini-3.5-flash-lite) · 응답 캐시" in _sidebar_md(at_llm),
                   [m.value[:110] for m in at_llm.sidebar.markdown])
 
         with _patch.object(core.llm_mod, "call_json",
@@ -1446,8 +1446,8 @@ if "--fast" not in sys.argv:
 
         # --- 17. LLM 연결 테스트 버튼(🔌) — 성공·실패·힌트
         section("17. LLM 연결 테스트 버튼(🔌 연결 테스트 / 🔌 接続テスト) — AppTest")
-        _lt_ok = {"ok": True, "provider": "gemini", "model": "gemini-2.5-flash", "message": "OK"}
-        _llm_meta_ok = {"model": "gemini-2.5-flash", "cached": False, "provider": "gemini"}
+        _lt_ok = {"ok": True, "provider": "gemini", "model": "gemini-3.5-flash-lite", "message": "OK"}
+        _llm_meta_ok = {"model": "gemini-3.5-flash-lite", "cached": False, "provider": "gemini"}
         with _patch.object(core.llm_mod, "call_json",
                            return_value=(copy.deepcopy(_cached_nv), dict(_llm_meta_ok))), \
                 _patch.object(llm_mod, "test_connection", return_value=dict(_lt_ok)) as _mock_tc:
@@ -1455,7 +1455,7 @@ if "--fast" not in sys.argv:
             at_lt.session_state["data_mode"] = "demo"
             at_lt.session_state["llm_provider"] = "gemini"
             at_lt.session_state["llm_key"] = "dummy-key"
-            at_lt.session_state["llm_model"] = "gemini-2.5-flash"
+            at_lt.session_state["llm_model"] = "gemini-3.5-flash-lite"
             at_lt.session_state["llm_base"] = ""
             at_lt.session_state["llm_prefer_cached"] = False
             at_lt.run()
@@ -1467,19 +1467,19 @@ if "--fast" not in sys.argv:
             _lt_btn.click()
             at_lt.run()
             _lt_res = at_lt.session_state["llm_test_result"]
-            check("17-2 성공 결과: SS[llm_test_result] 저장 + '✅ 연결에 성공했습니다 (gemini / gemini-2.5-flash)'",
+            check("17-2 성공 결과: SS[llm_test_result] 저장 + '✅ 연결에 성공했습니다 (gemini / gemini-3.5-flash-lite)'",
                   len(at_lt.exception) == 0
                   and isinstance(_lt_res, dict) and _lt_res.get("ok") is True
                   and _lt_res.get("provider") == "gemini"
-                  and _lt_res.get("model") == "gemini-2.5-flash"
+                  and _lt_res.get("model") == "gemini-3.5-flash-lite"
                   and _lt_res.get("message") == "OK" and _lt_res.get("lang") == "ko"
-                  and any("연결에 성공했습니다 (gemini / gemini-2.5-flash)" in s.value
+                  and any("연결에 성공했습니다 (gemini / gemini-3.5-flash-lite)" in s.value
                           for s in at_lt.success),
                   (_lt_res, [s.value for s in at_lt.success], [e.value for e in at_lt.exception]))
             check("17-3 클릭 시 test_connection(provider, key, model=, base_url=) 호출 · 결과에 키 원문 없이 지문만",
                   _mock_tc.call_count == 1
                   and _mock_tc.call_args.args[:2] == ("gemini", "dummy-key")
-                  and _mock_tc.call_args.kwargs.get("model") == "gemini-2.5-flash"
+                  and _mock_tc.call_args.kwargs.get("model") == "gemini-3.5-flash-lite"
                   and _mock_tc.call_args.kwargs.get("base_url") == ""
                   and bool(_lt_res.get("key_fp")) and len(_lt_res["key_fp"]) == 8
                   and "dummy-key" not in json.dumps(_lt_res, ensure_ascii=False),
@@ -1489,7 +1489,7 @@ if "--fast" not in sys.argv:
         with _patch.object(core.llm_mod, "call_json", side_effect=RuntimeError(_lt_err_msg)), \
                 _patch.object(llm_mod, "test_connection",
                               return_value={"ok": False, "provider": "gemini",
-                                            "model": "gemini-2.5-flash", "message": _lt_err_msg}):
+                                            "model": "gemini-3.5-flash-lite", "message": _lt_err_msg}):
             at_ltf = AppTest.from_file("app.py", default_timeout=180)
             at_ltf.session_state["data_mode"] = "demo"
             at_ltf.session_state["llm_provider"] = "gemini"
@@ -1526,9 +1526,9 @@ if "--fast" not in sys.argv:
                   (None if _ja_btn is None else _ja_btn.label, [e.value for e in at_ltja.exception]))
             _ja_btn.click()
             at_ltja.run()
-            check("17-6 ja 성공: '✅ 接続に成功しました (gemini / gemini-2.5-flash)' · lang='ja' 저장",
+            check("17-6 ja 성공: '✅ 接続に成功しました (gemini / gemini-3.5-flash-lite)' · lang='ja' 저장",
                   len(at_ltja.exception) == 0
-                  and any("接続に成功しました (gemini / gemini-2.5-flash)" in s.value
+                  and any("接続に成功しました (gemini / gemini-3.5-flash-lite)" in s.value
                           for s in at_ltja.success)
                   and at_ltja.session_state["llm_test_result"].get("lang") == "ja",
                   (at_ltja.session_state.get("llm_test_result"),

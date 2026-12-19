@@ -730,7 +730,7 @@ with st.sidebar:
         st.text_input(tr(lang, "llm_key"), type="password", key="llm_key",
                       help=tr(lang, "llm_key_help"))
         st.text_input(tr(lang, "llm_model"), key="llm_model",
-                      placeholder="gemini-2.5-flash / gpt-4o-mini")
+                      placeholder="gemini-3.5-flash-lite / gpt-4o-mini")
         st.text_input(tr(lang, "llm_base"), key="llm_base",
                       placeholder="https://api.openai.com/v1")
         # LLM 켬 + 키는 있는데 제공자를 고르지 않았으면 친절한 힌트
