@@ -1841,14 +1841,179 @@ def rules_qa(question: str, a: Analysis, lang: str = "ko") -> dict:
             "evidence_ids": scope["ids"], "kind": scope["kind"], "mode": "rules"}
 
 
+# ---------------------------------------------------------------- Q&A LLM 프롬프트 컨텍스트
+# 일별 주가 추이(타임라인)를 프롬프트에 넣을 때 최대 이만큼의 거래일만 남긴다.
+QA_TIMELINE_MAX_DAYS = 90
+_QA_PHASE_LABEL_JA = {"before": "最大変動日前", "on": "最大変動日", "after": "最大変動日後"}
+_QA_PHASE_LABEL_KO = {"before": "최대변동일 전", "on": "최대변동일", "after": "최대변동일 후"}
+
+
+def _qa_disclosure_text(a: Analysis, lang: str = "ko") -> str:
+    """Q&A 프롬프트용 공시 확인 상태 + 설명(조회 범위 포함)."""
+    if lang == "ja":
+        return f"{disclosure_label(a.disclosure_state, 'ja')} — {a.disclosure_note_ja or a.disclosure_note}"
+    return f"{a.disclosure_state} — {a.disclosure_note}"
+
+
+def _qa_period_stats_text(a: Analysis, lang: str = "ko") -> str:
+    """Q&A 프롬프트용 기간 전체 통계(창 수익률·벤치·업종)와 기간 전체 상대분해(decomp.window)."""
+    ja = lang == "ja"
+    st = a.stats or {}
+    dec = a.decomp or {}
+    win = dec.get("window") or {}
+    sep = " ・ " if ja else " · "
+    lines: list[str] = []
+    head = (f"期間騰落率（前日終値比）: {float(st.get('window_return', 0.0)):+.2f}%" if ja
+            else f"기간 등락률(전일 종가 대비): {float(st.get('window_return', 0.0)):+.2f}%")
+    extra: list[str] = []
+    if st.get("n_days"):
+        extra.append(f"{st['n_days']}営業日" if ja else f"{st['n_days']}거래일")
+    if st.get("close") is not None:
+        extra.append(f"期間終値 {st['close']}" if ja else f"기간 종가 {st['close']}")
+    if st.get("open") is not None:
+        extra.append(f"期間初日始値 {st['open']}" if ja else f"기간 첫날 시가 {st['open']}")
+    lines.append(head + (sep + sep.join(extra) if extra else ""))
+    if st.get("bench_window_return") is not None:
+        lines.append((f"市場({a.market_ticker}) 同期間騰落率: {float(st['bench_window_return']):+.2f}%" if ja
+                      else f"시장({a.market_ticker}) 동기간 등락률: {float(st['bench_window_return']):+.2f}%"))
+    if st.get("sector_window_return") is not None and a.sector_ticker:
+        lines.append((f"業種プロキシ({a.sector_ticker}) 同期間騰落率: {float(st['sector_window_return']):+.2f}%" if ja
+                      else f"업종 프록시({a.sector_ticker}) 동기간 등락률: {float(st['sector_window_return']):+.2f}%"))
+    if win:
+        alpha_pt = dec.get("alpha")
+        alpha_txt = f" (+ α {alpha_pt:+.2f}pt)" if alpha_pt is not None else ""
+        if ja:
+            lines.append(
+                f"期間全体の相対分解（日次寄与の単純合計）: 合計 {win.get('total', 0):+.2f}pt = "
+                f"市場 {win.get('mkt', 0):+.1f}pt + 業種 {win.get('sec', 0):+.1f}pt + "
+                f"企業固有 {win.get('specific', 0):+.1f}pt{alpha_txt}")
+        else:
+            lines.append(
+                f"기간 전체 상대분해(일별 기여 단순합): 합계 {win.get('total', 0):+.2f}pt = "
+                f"시장 {win.get('mkt', 0):+.1f}pt + 업종 {win.get('sec', 0):+.1f}pt + "
+                f"기업고유 {win.get('specific', 0):+.1f}pt{alpha_txt}")
+    if st.get("big_day"):
+        parts = [f"{float(st.get('big_ret', 0.0)):+.2f}%"]
+        if st.get("bench_big_ret") is not None:
+            parts.append((f"市場({a.market_ticker}) {float(st['bench_big_ret']):+.2f}%" if ja
+                          else f"시장({a.market_ticker}) {float(st['bench_big_ret']):+.2f}%"))
+        if st.get("sector_big_ret") is not None and a.sector_ticker:
+            parts.append((f"業種プロキシ({a.sector_ticker}) {float(st['sector_big_ret']):+.2f}%" if ja
+                          else f"업종 프록시({a.sector_ticker}) {float(st['sector_big_ret']):+.2f}%"))
+        if st.get("big_vol_ratio") is not None:
+            parts.append((f"出来高20日平均の {st['big_vol_ratio']}倍" if ja
+                          else f"거래량 20일 평균의 {st['big_vol_ratio']}배"))
+        lines.append((f"最大変動日 {st['big_day']}: " if ja else f"최대 변동일 {st['big_day']}: ") + sep.join(parts))
+    return "\n".join(lines) if lines else ("（統計なし）" if ja else "(통계 없음)")
+
+
+def _qa_timeline_row(r: dict, phase_labels: dict, ja: bool) -> str:
+    """타임라인 한 행: 날짜 | 구분 | 종가 | 등락률 | 거래량배수 | 갭 | 그날의 근거 ID."""
+    vr = r.get("vol_ratio")
+    vr_txt = "—" if vr is None else (f"{vr:.2f}倍" if ja else f"{vr:.2f}배")
+    gp = r.get("gap")
+    gp_txt = "—" if gp is None else f"{gp:+.2f}%"
+    ids = ",".join(r.get("evidence_ids") or []) or "—"
+    return (f"{r['date']} | {phase_labels.get(r.get('phase'), r.get('phase', ''))} | "
+            f"{r['close']:.2f} | {r['ret']:+.2f}% | {vr_txt} | {gp_txt} | {ids}")
+
+
+def _qa_timeline_indices(rows: list[dict], pins: list[dict] | None, max_days: int) -> list[int]:
+    """타임라인을 max_days 이내로 줄일 때 남길 행 인덱스(오름차순).
+
+    우선순위: 최대 변동일·근거 있는 날 → 첫날/최근일 → 급변·거래량 급증·큰 갭·핀일(변동 크기 순)
+    → 남는 자리는 기간 전체에 균등하게 샘플링. 그래서 기간이 길어도 최대 변동일·핀일·최근 흐름이 빠지지 않는다.
+    """
+    n = len(rows)
+    if n <= max_days:
+        return list(range(n))
+    pin_dates = {str(p.get("date") or "") for p in (pins or [])}
+    chosen: list[int] = []
+    seen: set[int] = set()
+
+    def add(i: int) -> None:
+        if 0 <= i < n and i not in seen and len(chosen) < max_days:
+            seen.add(i)
+            chosen.append(i)
+
+    for i, r in enumerate(rows):
+        if r.get("phase") == "on" or r.get("evidence_ids"):
+            add(i)
+    for i in list(range(0, min(3, n))) + list(range(max(0, n - 8), n)):
+        add(i)
+
+    def notable(r: dict) -> bool:
+        return (abs(r.get("ret") or 0) >= 5 or (r.get("vol_ratio") or 0) >= 2
+                or abs(r.get("gap") or 0) >= 3 or r.get("date") in pin_dates)
+
+    notable_idx = sorted((i for i, r in enumerate(rows) if notable(r)),
+                         key=lambda i: (-abs(rows[i].get("ret") or 0), i))
+    for i in notable_idx:
+        add(i)
+    remaining = [i for i in range(n) if i not in seen]
+    need = max_days - len(chosen)
+    if need > 0 and remaining:
+        if len(remaining) <= need:
+            chosen.extend(remaining)
+        else:
+            step = len(remaining) / need
+            picks = {remaining[min(len(remaining) - 1, int(k * step))] for k in range(need)}
+            for i in remaining:
+                if len(picks) >= need:
+                    break
+                picks.add(i)
+            chosen.extend(picks)
+    return sorted(chosen)
+
+
+def _qa_timeline_text(a: Analysis, lang: str = "ko", max_days: int = QA_TIMELINE_MAX_DAYS) -> str:
+    """Q&A 프롬프트용 일별 주가 추이 표. 기간이 길면 요약(생략 표시)해 max_days 이내로 맞춘다."""
+    ja = lang == "ja"
+    rows = (period_flow(a, lang=lang) or {}).get("timeline") or []
+    if not rows:
+        return "（データなし）" if ja else "(데이터 없음)"
+    phase_labels = _QA_PHASE_LABEL_JA if ja else _QA_PHASE_LABEL_KO
+    header = ("日付 | 区分 | 終値 | 騰落率 | 出来高倍率 | ギャップ | その日の根拠ID" if ja
+              else "날짜 | 구분 | 종가 | 등락률 | 거래량배수 | 갭 | 해당일 근거ID")
+    note = ("（騰落率は前日比、出来高倍率は20日平均比、ギャップは前日終値→当日始値。区分は最大変動日との前後）" if ja
+            else "(등락률은 전일 대비, 거래량 배수는 20일 평균 대비, 갭은 전일 종가→당일 시가. 구분은 최대 변동일 기준 전/당일/후)")
+    out = [header, note]
+    prev = -1
+
+    def skip_mark(n_skip: int, d_first: str, d_last: str, edge: str = "") -> str:
+        span = d_first if d_first == d_last else (f"{d_first}〜{d_last}" if ja else f"{d_first}~{d_last}")
+        if ja:
+            head = {"lead": f"先頭 {n_skip}営業日省略", "tail": f"末尾 {n_skip}営業日省略"}.get(edge, f"{n_skip}営業日省略")
+            return f"…（{head}: {span}）…"
+        head = {"lead": f"앞 {n_skip}거래일 생략", "tail": f"끝 {n_skip}거래일 생략"}.get(edge, f"{n_skip}거래일 생략")
+        return f"…({head}: {span})…"
+
+    for i in _qa_timeline_indices(rows, a.pins, max_days):
+        if i > prev + 1:
+            out.append(skip_mark(i - prev - 1, rows[prev + 1]["date"], rows[i - 1]["date"],
+                                 "lead" if prev < 0 else ""))
+        out.append(_qa_timeline_row(rows[i], phase_labels, ja))
+        prev = i
+    if prev < len(rows) - 1:
+        out.append(skip_mark(len(rows) - 1 - prev, rows[prev + 1]["date"], rows[-1]["date"], "tail"))
+    return "\n".join(out)
+
+
 QA_PROMPT = """너는 이 구간의 자료만 읽는 리서처다. 아래 [근거] 밖의 지식은 쓰지 마라.
-질문이 이 구간의 자료로 답할 수 없거나, 예측·매매 추천을 요구하면 in_scope=false 로 하고 답변 대신 이유를 써라.
-답변의 모든 문장은 evidence_ids 로 근거를 붙여라. 숫자를 쓰면 근거 본문 그대로여야 한다.
+- 미래 예측·매매 추천·다른 종목이나 무관한 잡담은 in_scope=false 로 하고 답변 대신 reason 에 이유를 써라.
+- 이 구간의 주가 흐름·값 움직임·배경을 묻는 질문에는 [일별 주가 추이]·[기간 통계·상대분해]·[근거] 에서 확인되는 사실과 관련 자료를 써서 in_scope=true 로 성실히 답하라. 자료에 직접 적혀 있지 않은 부분은 "확인할 수 있는 범위에서는 ~이고, 직접적인 이유를 보여 주는 자료는 이 기간에 발견되지 않았습니다" 처럼 근거의 한계를 솔직하게 밝혀라.
+답변의 모든 문장은 evidence_ids 로 근거를 붙여라. 숫자를 쓰면 [기간 통계·상대분해]·[일별 주가 추이]·[근거] 의 값 그대로여야 한다.
+주가 추이·기간 통계·상대분해를 근거로 쓸 때는 evidence_ids 에 "M1" 을 포함해도 된다. "M1" 은 이 구간의 가격·거래량·상대분해 계산값이다.
 
 [출력 언어] 한국어 (ko) — answer·reason 을 한국어로 쓴다.
 
 [분석 구간] {start} ~ {end}
-[상대분해] {decomp}
+[기간 통계·상대분해]
+{period_stats}
+[공시 확인 상태] {disclosure}
+[일별 주가 추이]
+{timeline}
+[최대 변동일 상대분해] {decomp}
 [근거]
 {evidence}
 [직전 가설] {hypothesis}
@@ -1857,13 +2022,20 @@ QA_PROMPT = """너는 이 구간의 자료만 읽는 리서처다. 아래 [근�
 JSON 만 출력: {{"in_scope": true, "answer": "", "evidence_ids": [], "reason": ""}}"""
 
 QA_PROMPT_JA = """あなたはこの期間の資料だけを読むリサーチャーだ。下の [根拠] の外の知識は使うな。
-質問がこの期間の資料で答えられない場合、または予測・売買の推奨を求める場合は in_scope=false とし、回答の代わりに理由を書け。
-回答のすべての文には evidence_ids で根拠を付けろ。数値を書くなら根拠本文のとおりでなければならない。
+- 未来予測・売買の推奨・他銘柄や無関係な雑談は in_scope=false とし、回答の代わりに reason に理由を書け。
+- この期間の株価推移・値動き・背景を問う質問には、[日別株価推移]・[期間統計・相対分解]・[根拠] から確認できる事実と関連資料を使って in_scope=true で誠実に答えよ。資料に直接書かれていない部分は「確認できる範囲では〜であり、直接の理由を示す資料はこの期間には見つかっていません」と正直に境界を明示せよ。
+回答のすべての文には evidence_ids で根拠を付けろ。数値を書くなら [期間統計・相対分解]・[日別株価推移]・[根拠] の値のとおりでなければならない。
+株価推移・期間統計・相対分解を根拠にする場合は evidence_ids に "M1" を含めてよい。「M1」はこの期間の価格・出来高・相対分解の計算値である。
 
 [出力言語] 日本語 (ja) — answer と reason は自然な日本語で書く。
 
 [分析期間] {start} ~ {end}
-[相対分解] {decomp}
+[期間統計・相対分解]
+{period_stats}
+[開示確認状態] {disclosure}
+[日別株価推移]
+{timeline}
+[最大変動日の相対分解] {decomp}
 [根拠]
 {evidence}
 [直前の仮説] {hypothesis}
@@ -1888,8 +2060,13 @@ def run_qa(question: str, a: Analysis, provider: str = "gemini", api_key: str = 
         f"- id={e['id']} | {e['date']} | {e['type']} | {ev_field(e, 'title', lang)} :: "
         f"{ev_field(e, 'snippet', lang)[:400]}"
         for e in a.items)
+    period_stats = _qa_period_stats_text(a, lang)
+    disclosure_txt = _qa_disclosure_text(a, lang)
+    timeline_txt = _qa_timeline_text(a, lang)
     template = QA_PROMPT_JA if ja else QA_PROMPT
     prompt = template.format(start=a.start, end=a.end,
+                             period_stats=period_stats, disclosure=disclosure_txt,
+                             timeline=timeline_txt,
                              decomp=json.dumps((a.decomp or {}).get("day", {}), ensure_ascii=False),
                              evidence=ev, hypothesis=hypothesis or ("なし" if ja else "없음"),
                              question=question)
@@ -1901,7 +2078,8 @@ def run_qa(question: str, a: Analysis, provider: str = "gemini", api_key: str = 
         out["scope"] = scope
         out["error"] = f"{type(exc).__name__}: {exc}"
         return out
-    ids = [i for i in (raw.get("evidence_ids") or []) if i in a.by_id()]
+    by = a.by_id()
+    ids = [i for i in (raw.get("evidence_ids") or []) if i in by]
     if not raw.get("in_scope", True):
         return {"in_scope": False,
                 "answer": raw.get("reason") or ("この期間の資料では答えられません。" if ja
@@ -1909,7 +2087,10 @@ def run_qa(question: str, a: Analysis, provider: str = "gemini", api_key: str = 
                 "evidence_ids": [], "kind": "llm_refusal", "mode": "llm", "scope": scope,
                 "meta": meta}
     ans = str(raw.get("answer", "")).strip()
-    corpus = " ".join(f"{a.by_id()[i]['title']} {a.by_id()[i]['snippet']}" for i in ids)
+    corpus = " ".join(f"{by[i]['title']} {by[i]['snippet']}" for i in ids)
+    if "M1" in ids:
+        # M1(계산값)을 인용하면 기간 통계·일별 추이 숫자도 검증 코퍼스에 포함한다
+        corpus += " " + period_stats + " " + timeline_txt
     missing = check_numbers(ans, corpus) if ids else []
     return {"in_scope": True, "answer": ans, "evidence_ids": ids, "kind": "llm",
             "mode": "llm",

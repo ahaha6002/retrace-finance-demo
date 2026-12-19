@@ -365,6 +365,134 @@ check("LLM 실패 시 run_qa도 규칙 답변으로 폴백(오류 기록)",
       not r_fail_qa["in_scope"] and r_fail_qa["mode"] == "rules" and "error" in r_fail_qa,
       (r_fail_qa.get("mode"), r_fail_qa.get("error")))
 
+# ---------------------------------------------------------------- 10.1 Q&A LLM 프롬프트 확장
+section("10.1 Q&A LLM 프롬프트 확장 — 일별 주가 추이 · 기간 전체 통계/상대분해 · 공시 상태")
+
+# (a) 템플릿 자체: 새 플레이스홀더(일별 추이·기간 통계·공시 상태)와 완화된 in_scope 기준
+_qa_placeholders = ("{start}", "{end}", "{period_stats}", "{disclosure}", "{timeline}",
+                    "{decomp}", "{evidence}", "{hypothesis}", "{question}")
+check("QA_PROMPT(ko): 일별 추이·기간 통계·공시 상태 플레이스홀더 + 섹션 라벨",
+      all(ph in core.QA_PROMPT for ph in _qa_placeholders)
+      and all(lbl in core.QA_PROMPT for lbl in ("[기간 통계·상대분해]", "[공시 확인 상태]", "[일별 주가 추이]",
+                                                "[근거]", "[질문]")),
+      [ph for ph in _qa_placeholders if ph not in core.QA_PROMPT])
+check("QA_PROMPT_JA: 일별 추이·기간 통계·공시 상태 플레이스홀더 + 섹션 라벨",
+      all(ph in core.QA_PROMPT_JA for ph in _qa_placeholders)
+      and all(lbl in core.QA_PROMPT_JA for lbl in ("[期間統計・相対分解]", "[開示確認状態]", "[日別株価推移]",
+                                                   "[根拠]", "[質問]")),
+      [ph for ph in _qa_placeholders if ph not in core.QA_PROMPT_JA])
+check("QA_PROMPT(ko) 기준: 미래 예측·매매 추천·다른 종목·무관한 잡담만 in_scope=false, 자료 밖은 한계 명시",
+      "미래 예측·매매 추천·다른 종목이나 무관한 잡담은 in_scope=false" in core.QA_PROMPT
+      and "in_scope=true 로 성실히 답하라" in core.QA_PROMPT
+      and "확인할 수 있는 범위에서는" in core.QA_PROMPT
+      and "직접적인 이유를 보여 주는 자료는 이 기간에 발견되지 않았습니다" in core.QA_PROMPT
+      and "자료로 답할 수 없거나" not in core.QA_PROMPT,
+      core.QA_PROMPT[:160])
+check("QA_PROMPT_JA 기준: 未来予測・売買推奨・他銘柄・無関係な雑談のみ in_scope=false, 境界を明示",
+      "未来予測・売買の推奨・他銘柄や無関係な雑談は in_scope=false" in core.QA_PROMPT_JA
+      and "in_scope=true で誠実に答えよ" in core.QA_PROMPT_JA
+      and "確認できる範囲では〜であり、直接の理由を示す資料はこの期間には見つかっていません" in core.QA_PROMPT_JA
+      and "資料で答えられない場合" not in core.QA_PROMPT_JA,
+      core.QA_PROMPT_JA[:160])
+check("QA_PROMPT 양쪽 모두 evidence_ids 에 M1 인용 허용을 명시 · M1 이 by_id() 에 존재",
+      '"M1"' in core.QA_PROMPT and '"M1"' in core.QA_PROMPT_JA
+      and "M1" in nv.by_id() and nv.by_id()["M1"]["type"] == "market",
+      nv.by_id().get("M1", {}).get("type"))
+
+# (b) run_qa 가 LLM 에 넘기는 실제 프롬프트(ko/ja)에 일별 추이·기간 통계·공시 상태가 들어간다
+_fl_qa = core.period_flow(nv, lang="ko")
+_tl_qa = {r["date"]: r for r in _fl_qa["timeline"]}
+_ctx_ret = ({"in_scope": True, "answer": "테스트 답변", "evidence_ids": ["M1"]},
+            {"model": "dummy-model", "cached": False, "provider": "gemini"})
+_mock_ctx_ko = MagicMock(return_value=_ctx_ret)
+with patch.object(core.llm_mod, "call_json", _mock_ctx_ko):
+    _r_ctx_ko = core.run_qa("이 구간 주가 흐름을 알려줘", nv, provider="gemini", api_key="dummy", lang="ko")
+_p_ctx_ko = _mock_ctx_ko.call_args[0][0]
+_mock_ctx_ja = MagicMock(return_value=_ctx_ret)
+with patch.object(core.llm_mod, "call_json", _mock_ctx_ja):
+    _r_ctx_ja = core.run_qa("この期間の株価の動きを教えて", nv, provider="gemini", api_key="dummy", lang="ja")
+_p_ctx_ja = _mock_ctx_ja.call_args[0][0]
+check("run_qa(ko) 프롬프트: [기간 통계·상대분해] — window_return·bench·sector·decomp.window 포함",
+      all(x in _p_ctx_ko for x in ("[기간 통계·상대분해]", "-4.47%", "+1.89%", "-0.61%",
+                                   "합계 -1.85pt", "시장 +4.3pt", "업종 -2.3pt", "기업고유 -8.8pt",
+                                   "최대 변동일 2025-01-27: -16.97%")),
+      _p_ctx_ko[:700])
+check("run_qa(ko) 프롬프트: [공시 확인 상태] — disclosure_state 와 disclosure_note",
+      "[공시 확인 상태] 확인됨 — 구간 내 공시 1건 (EDGAR CIK 0001045810)" in _p_ctx_ko,
+      nv.disclosure_note)
+check("run_qa(ko) 프롬프트: [일별 주가 추이] 표 헤더 + 모든 거래일(19일)의 날짜·종가·등락률",
+      "날짜 | 구분 | 종가 | 등락률 | 거래량배수 | 갭 | 해당일 근거ID" in _p_ctx_ko
+      and all(all(x in _p_ctx_ko for x in (d, f"{r['close']:.2f}", f"{r['ret']:+.2f}%"))
+              for d, r in _tl_qa.items()),
+      [d for d in _tl_qa if d not in _p_ctx_ko])
+check("run_qa(ko) 프롬프트: 최대 변동일 행 — 구분·종가·등락률·거래량 배수·갭·그날의 근거 ID",
+      "2025-01-27 | 최대변동일 | 118.42 | -16.97% | 3.46배 | -12.49% | E2,E3,E4,E5" in _p_ctx_ko,
+      next((l for l in _p_ctx_ko.split("\n") if l.startswith("2025-01-27 |")), None))
+check("run_qa(ja) 프롬프트: [期間統計・相対分解]·[開示確認状態]·[日別株価推移] 일본어 라벨과 값",
+      all(x in _p_ctx_ja for x in ("[期間統計・相対分解]", "期間騰落率（前日終値比）: -4.47%",
+                                   "市場(^IXIC) 同期間騰落率: +1.89%",
+                                   "業種プロキシ(SOXX) 同期間騰落率: -0.61%",
+                                   "期間全体の相対分解（日次寄与の単純合計）: 合計 -1.85pt = 市場 +4.3pt + 業種 -2.3pt + 企業固有 -8.8pt",
+                                   "[開示確認状態] 確認済み — 期間内の開示 1件 (EDGAR CIK 0001045810)",
+                                   "[日別株価推移]",
+                                   "日付 | 区分 | 終値 | 騰落率 | 出来高倍率 | ギャップ | その日の根拠ID",
+                                   "2025-01-27 | 最大変動日 | 118.42 | -16.97% | 3.46倍 | -12.49% | E2,E3,E4,E5",
+                                   "2025-01-28 | 最大変動日後 | 128.99 | +8.93% | 2.23倍 | +2.86% | —",
+                                   "2025-01-24 | 最大変動日前 | 142.62 | -3.12% | 1.17倍 | +0.78% | —")),
+      _p_ctx_ja[:700])
+check("run_qa 프롬프트(ko/ja)에 M1 인용 허용 문구 포함", "M1" in _p_ctx_ko and "M1" in _p_ctx_ja)
+
+# (c) 차트를 보고 묻는 질문이 boundary 로 막히지 않고 LLM 으로 전달 · M1 인용 시 일별 추이 수치가 경고 없이 통과
+_q_chart_ja = "下がり続けて20日でV字回復した理由は何？"
+_mock_chart = MagicMock(return_value=(
+    {"in_scope": True,
+     "answer": "確認できる範囲では、2025-01-27 の終値は 118.42、前日比 -16.97% で、期間全体は -4.47% でした。",
+     "evidence_ids": ["M1"]},
+    {"model": "dummy-model", "cached": False, "provider": "gemini"}))
+with patch.object(core.llm_mod, "call_json", _mock_chart):
+    _r_chart = core.run_qa(_q_chart_ja, nv, provider="gemini", api_key="dummy", lang="ja")
+check("차트를 보고 묻는 질문(下がり続けて20日でV字回復した理由は何？)은 boundary 아님 → LLM 에 전달",
+      core.qa_scope(_q_chart_ja, nv, lang="ja").get("kind") not in ("empty", "boundary")
+      and _mock_chart.call_count == 1 and _r_chart.get("mode") == "llm" and _r_chart.get("in_scope"),
+      (core.qa_scope(_q_chart_ja, nv, lang="ja").get("kind"), _mock_chart.call_count, _r_chart.get("mode")))
+check("LLM 응답 evidence_ids=['M1'] 통과 + 일별 추이·기간 통계 수치는 근거 있음으로 경고 0",
+      _r_chart["evidence_ids"] == ["M1"] and _r_chart.get("warnings") == [],
+      (_r_chart.get("evidence_ids"), _r_chart.get("warnings")))
+_mock_badnum = MagicMock(return_value=(
+    {"in_scope": True, "answer": "この期間の終値は 999.99 でした。", "evidence_ids": ["M1"]},
+    {"model": "dummy-model", "cached": False, "provider": "gemini"}))
+with patch.object(core.llm_mod, "call_json", _mock_badnum):
+    _r_badnum = core.run_qa("この期間の終値は？", nv, provider="gemini", api_key="dummy", lang="ja")
+check("M1 인용 시에도 근거 밖 수치(999.99)는 경고로 잡힌다", bool(_r_badnum.get("warnings")))
+
+# (d) 긴 구간: 타임라인을 60〜90거래일 이내로 압축하며 최대 변동일·근거일·최근일을 보존
+_long_qa = core.build_analysis("NVDA", "2024-01-02", "2025-12-31", allow_network=False)
+_tl_long = core._qa_timeline_text(_long_qa, lang="ja")
+_tl_long_rows = [l for l in _tl_long.split("\n") if len(l) > 10 and l[:4].isdigit() and l[4] == "-"]
+_tl_long_by_date = {l.split(" | ")[0]: l for l in _tl_long_rows}
+_long_ev_dates = [e["date"] for e in _long_qa.items if e["type"] != "market"]
+check("긴 구간(502거래일) 일별 추이 → 최대 90거래일 이내 압축 · 생략 표시 · 최대 변동일/최근일/근거일 보존",
+      60 <= core.QA_TIMELINE_MAX_DAYS <= 90
+      and _long_qa.stats["n_days"] > core.QA_TIMELINE_MAX_DAYS
+      and 0 < len(_tl_long_rows) <= core.QA_TIMELINE_MAX_DAYS
+      and "省略" in _tl_long
+      and _long_qa.stats["big_day"] in _tl_long_by_date
+      and _long_qa.end in _tl_long_by_date and _long_qa.start in _tl_long_by_date
+      and all(d in _tl_long_by_date for d in _long_ev_dates),
+      (len(_tl_long_rows), core.QA_TIMELINE_MAX_DAYS,
+       [d for d in _long_ev_dates if d not in _tl_long_by_date]))
+_long_mock = MagicMock(return_value=_ctx_ret)
+with patch.object(core.llm_mod, "call_json", _long_mock):
+    core.run_qa("이 구간 전체 흐름을 설명해 줘", _long_qa, provider="gemini", api_key="dummy", lang="ko")
+_p_long_ko = _long_mock.call_args[0][0]
+_p_long_rows = [l for l in _p_long_ko.split("\n") if len(l) > 10 and l[:4].isdigit() and l[4] == "-"]
+check("긴 구간 run_qa 프롬프트도 90행 이내 타임라인 + 기간 통계·공시 상태 포함",
+      0 < len(_p_long_rows) <= core.QA_TIMELINE_MAX_DAYS
+      and "[기간 통계·상대분해]" in _p_long_ko and "[공시 확인 상태]" in _p_long_ko
+      and "[일별 주가 추이]" in _p_long_ko
+      and f"{_long_qa.stats['window_return']:+.2f}%" in _p_long_ko,
+      (len(_p_long_rows), len(_p_long_ko)))
+
 # ---------------------------------------------------------------- 10.5 LLM 연결 테스트
 section("10.5 LLM 연결 테스트(test_connection — mock HTTP, 예외 안 던짐)")
 

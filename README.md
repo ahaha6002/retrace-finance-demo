@@ -34,7 +34,7 @@
 # 1) 依存パッケージ（初回だけ）
 python -m pip install -r requirements.txt
 
-# 2) ロジックの自己検査（ネット不要・345項目）
+# 2) ロジックの自己検査（ネット不要・361項目）
 python selftest.py
 
 # 3) 起動
@@ -105,7 +105,7 @@ analysis.py     숫자만: 구간 사실 · β 추정(252거래일) · 상대분
 sources.py      수집: yfinance · SEC EDGAR(submissions + 8-K 본문) · GDELT(5초 제한·재시도·캐시) + 검색 로그
 llm.py          Gemini REST / OpenAI 호환 + JSON 파싱 + 프롬프트 해시 캐시(temp 0.2)
 store.py        케이스북 SQLite 모듈 (+ JSON 내보내기, 재수집 diff) — 화면(UI)에서는 제거, 모듈·단위 테스트만 유지
-selftest.py     자체 검증 345항목 (네트워크 불필요, AppTest 포함 · 한국어/日本語 양쪽)
+selftest.py     자체 검증 361항목 (네트워크 불필요, AppTest 포함 · 한국어/日本語 양쪽)
 build_cache.py  가격 캐시 빌더
 cache/          가격 CSV · EDGAR 캐시 · 링크/LLM 캐시
 evidence/       프리셋 2건 (NVDA 2025-01 / TSLA 2024-10: 근거 + 사전 생성 답변)
@@ -166,7 +166,7 @@ r_stock ≈ α + β_mkt·r_mkt + β_sec·r_sec_resid + ε        r_sec_resid = r
 ## 6. 検証結果（このプロトタイプで実際に実行したもの）
 
 ```
-python selftest.py          → 통과 345 / 실패 0
+python selftest.py          → 통과 361 / 실패 0
 streamlit run app.py --help → 起動オプション確認済み
 streamlit run app.py        → ヘッドレス起動・HTTP 200・例外0（AppTest でも同一画面を検証）
 ```
@@ -178,6 +178,7 @@ selftest が見ているもの（抜粋）
 - 偽の id／구간 밖 날짜 → 拒否、근거에 없는 수치 → ラベル降格、報道を공시と言う → 경고
 - 가설: TSLA「실적」→ 지지、TSLA「시장 전체」→ 지지하지 않음、NVDA「금리」→ 판단 근거 부족
 - Q&A: 予測・範囲外は拒否、업종・분해・공시 질문은 근거 id 付きで回答
+- Q&A(LLM): プロンプトに [期間統計・相対分解]（window_return・bench・sector・decomp.window）・[開示確認状態]（disclosure_state / note）・[日別株価推移]（日付 | 区分 | 終値 | 騰落率 | 出来高倍率 | ギャップ | その日の根拠ID。最大90営業日、長い区間は最大変動日・ピン日・根拠日・最近を残して省略）・[根拠] を渡す。チャートを見て聞く質問も in_scope=true で回答し、資料に書かれていない部分は境界を明示。evidence_ids に M1（計算値）を引ける
 - ケース북 모듈(store.py): 저장・再オープン・JSON書き出し・再수집 diff・削除（画面UIからは削除済み）
 - 관련 포인트(link_reason): 카드별 경로 설명·근거 외 수치/구간 밖 날짜는 표시 생략
 - 기간의 흐름(period_flow): 최대 변동일 전/당일/후 시계열·근거 없는 기간 정직 표기 (ko/ja) · 본문은 컴팩트 ID 요약만(URL·제목 나열 없음) + `links`(오른쪽 고정 높이 참고 URL 블록)로 분리
@@ -210,7 +211,7 @@ selftest が見ているもの（抜粋）
 ## 9. 한국어 요약（同じ内容の短縮版）
 
 - **무엇**: 과거 구간을 드래그하면, 그 구간에 실재한 자료만으로 "왜 움직였나"를 **인과 가능성 × 근거 유형** 2축으로 분해하고, **공시가 없다는 사실까지** 보여 주는 Streamlit 앱.
-- **실행**: `pip install -r requirements.txt` → `python selftest.py`(345항목 통과) → `streamlit run app.py`. **API 키 없이** 라이브 수집(기본)으로 동작. 네트워크가 불안하면 사이드바에서 `데모 (캐시·오프라인)`로 바꿉니다.
+- **실행**: `pip install -r requirements.txt` → `python selftest.py`(361항목 통과) → `streamlit run app.py`. **API 키 없이** 라이브 수집(기본)으로 동작. 네트워크가 불안하면 사이드바에서 `데모 (캐시·오프라인)`로 바꿉니다.
 - **세 가지 상태**: 확인됨 / 해당 기간 공시 없음(Absence of Proof) / 판정 보류 — Search Log에 조회 범위를 남김.
 - **검증 6종**: 실재 id·구간 밖 날짜·수치 대조·링크·출처 유형·재현성 → 화면에 `수집 n / 인용 n / 거부 n`.
 - **학습 UX**: 가설 대조(규칙 판정) · 카드별 🔗 인과의 연결 포인트 · 📅 기간의 흐름(최대 변동일 전후 차트×근거) · 근거에 묶인 Q&A(범위 밖·예측은 거부).
