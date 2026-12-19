@@ -1532,45 +1532,132 @@ CAUSE_TREND_WORDS = (
     "なぜ", "どうして", "なんで", "理由", "原因", "背景",
     "上がった", "上がり", "上昇", "急騰", "下がった", "下がり", "下落", "急落",
     "動き", "推移", "流れ", "へこ", "続落", "続伸",
+    # 日本語: 一般的な値動き表現（落ちた・急変・暴落 なども期間の原因を聞く表現として受ける）
+    "落ち", "落ちた", "落ちて", "下げ", "値下がり", "値上がり",
+    "急変", "暴落", "暴騰", "反発", "調整", "低迷", "回復", "急変動",
     # 韓国語
     "왜", "이유", "원인", "배경", "올랐", "오르", "상승", "급등",
     "내렸", "내리", "하락", "급락", "움직", "흐름", "추이",
+    # 韓国語: 一般的な値動き表現
+    "떨어", "떨어진", "떨어졌", "폭락", "폭등", "반등", "조정", "회복", "부진", "급변",
 )
 
-# 원인·추이 질문에서 '이 구간'에 대한 말머리로 볼 수 있는 일반 어휘(다른 자산명을 걸러내기 위함)
-_QA_GENERIC_WORDS = CAUSE_TREND_WORDS + (
-    # 日本語
-    "期間", "今週", "今月", "最近", "現在", "今日", "昨日", "前後", "教え", "知り",
-    "説明", "経緯", "要因", "値動き", "株価", "銘柄", "動い", "どう", "何", "なぜ",
-    "この", "その", "あの", "こと", "ため", "もの", "ところ",
-    # 한국어
-    "구간", "기간", "계속", "이렇게", "많이", "무슨", "어떤", "때문", "동안", "안에",
-    "이후", "이전", "현재", "최근", "오늘", "어제", "설명", "알려", "궁금", "뭐",
-    "주가", "종목", "등락", "변화", "수익률", "기준", "어떻게",
+# 이 구간의 종목·근거와 무관한 '명확한 외부 자산·다른 주제'만 골라내는 블록 목록.
+# (허용 목록 방식이 아니라 차단 목록 방식이므로, 일반적인 값 움직임 표현이 범위 밖으로 오판되지 않는다)
+_OUT_OF_TOPIC_ASSETS = (
+    # 암호자산
+    "비트코인", "이더리움", "리플", "도지코인", "도지", "코인", "알트코인", "솔라나", "스테이블코인",
+    "ビットコイン", "イーサリアム", "リップル", "ドージコイン", "ドージ", "コイン", "ソラナ",
+    "仮想通貨", "暗号資産", "暗号通貨", "ステーブルコイン",
+    "bitcoin", "btc", "ethereum", "eth", "xrp", "doge", "solana", "crypto", "cryptocurrency",
+    "usdt", "usdc",
+    # 원자재·환율·다른 나라 지수
+    "금값", "금 시세", "은값", "유가", "원유", "환율", "달러 환율", "엔화", "코스피", "코스닥", "닛케이",
+    "金価格", "金相場", "銀価格", "原油", "ドル円", "為替", "日経平均", "日経",
+    "kospi", "kosdaq", "nikkei", "crude", "wti", "brent", "forex",
+    # 잡담·일반 지식
+    "날씨", "맛집", "레시피", "요리", "여행", "영화", "음악", "스포츠", "야구", "축구", "게임", "연애", "운세",
+    "天気", "レシピ", "料理", "旅行", "映画", "音楽", "スポーツ", "野球", "サッカー", "ゲーム", "恋愛", "占い",
+    # 대표적인 다른 종목 이름(이 구간의 자료에 없을 때만 차단)
+    "테슬라", "애플", "마이크로소프트", "구글", "아마존", "메타", "엔비디아", "토요타", "소니", "닌텐도",
+    "テスラ", "アップル", "マイクロソフト", "グーグル", "アマゾン", "メタ", "エヌビディア", "トヨタ", "ソニー", "任天堂",
+    "tesla", "apple", "microsoft", "google", "amazon", "nvidia", "toyota", "sony", "nintendo",
 )
+
+# 2〜5글자 대문자 티커로 보이지만 일반 약어인 것들(다른 종목으로 오판하지 않도록)
+_TICKER_ABBREV = {
+    "AI", "IT", "US", "UK", "EU", "UN", "ETF", "GDP", "GNI", "FED", "FOMC", "CPI", "PPI",
+    "PCE", "PMI", "SEC", "FTC", "DOJ", "IPO", "CEO", "CFO", "COO", "CTO", "EPS", "ROE",
+    "ROA", "PER", "PBR", "PSR", "YOY", "QOQ", "MOM", "DCF", "WACC", "USD", "KRW", "JPY",
+    "EUR", "CNY", "GBP", "HKD", "TWD", "NYSE", "OTC", "ADR", "ESG", "IR", "PR", "HR",
+    "OK", "VS", "PC", "OS", "UI", "UX", "GPU", "CPU", "RAM", "SSD", "HDD", "API", "SDK",
+    "CLI", "LLM", "FAQ", "PDF", "URL", "HTML", "JSON", "HTTP", "REST", "SQL", "CSS", "DOM",
+    "FY", "TTM", "NAV", "AUM", "EV", "VC", "PE", "PB", "MA", "Q1", "Q2", "Q3", "Q4",
+}
+_TICKER_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2,5}(?![A-Za-z0-9])")
+
+# 현재 종목의 다른 표기(영어·일본어·한국어 회사명) — 이 종목을 가리키는 말은 다른 종목으로 보지 않는다.
+_TICKER_ALIASES = {
+    "NVDA": ("nvidia", "エヌビディア", "엔비디아"),
+    "TSLA": ("tesla", "テスラ", "테슬라"),
+    "AMD": ("amd", "アドバンスト・マイクロ", "에이엠디"),
+    "AAPL": ("apple", "アップル", "애플"),
+    "MSFT": ("microsoft", "マイクロソフト", "마이크로소프트"),
+    "GOOGL": ("alphabet", "google", "アルファベット", "グーグル", "알파벳", "구글"),
+    "AMZN": ("amazon", "アマゾン", "아마존"),
+    "META": ("meta", "メタ", "메타"),
+    "AVGO": ("broadcom", "ブロードコム", "브로드컴"),
+    "NFLX": ("netflix", "ネットフリックス", "넷플릭스"),
+    "TSM": ("tsmc", "타이완반도체"),
+}
+
+
+def _ticker_aliases(ticker: str) -> tuple[str, ...]:
+    t = (ticker or "").upper().strip()
+    if t == "GOOG":
+        t = "GOOGL"
+    return _TICKER_ALIASES.get(t, ())
+
+
+def _qa_context_text(a: Analysis) -> str:
+    """이 구간이 다루는 종목·지수·근거 본문을 하나의 소문자 문자열로 모은다."""
+    parts = [a.ticker or "", a.company or "", a.market_ticker or "", a.sector_ticker or "",
+             *_ticker_aliases(a.ticker)]
+    for e in a.items:
+        parts.append(f"{e.get('title', '')} {e.get('snippet', '')} {e.get('publisher', '')}")
+    return " ".join(parts).lower()
+
+
+def _term_in_text(term: str, text: str) -> bool:
+    """용어가 텍스트에 있는지. 영숫자 약어는 단어 경계로, 한글·일본어는 부분 문자열로 본다."""
+    t = term.lower()
+    if re.fullmatch(r"[a-z0-9 ]+", t):
+        return re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", text) is not None
+    return t in text
+
+
+def _foreign_tickers(question: str, a: Analysis, ctx: str | None = None) -> list[str]:
+    """질문 속 2〜5글자 대문자 티커 중 이 구간의 티커·근거 본문에 없는 것(다른 종목)."""
+    ctx_text = _qa_context_text(a) if ctx is None else ctx
+    out: list[str] = []
+    for m in _TICKER_RE.finditer(question or ""):
+        tk = m.group(0)
+        if tk in _TICKER_ABBREV:
+            continue
+        low = tk.lower()
+        if re.search(rf"(?<![a-z0-9]){re.escape(low)}(?![a-z0-9])", ctx_text):
+            continue
+        if tk not in out:
+            out.append(tk)
+    return out
 
 
 def _unknown_topic_tokens(question: str, a: Analysis) -> list[str]:
-    """질문 토큰 중 이 구간의 근거·종목과 이어지지도 않고 일반 질문 어휘도 아닌 것.
+    """질문에 나왔지만 이 구간의 자료·종목과 무관한 '외부 자산·다른 주제·다른 티커'만 고른다.
 
-    예: '비트코인은 왜 올랐어?' 의 '비트코인은' 은 이 구간(종목·근거)과 무관하므로 범위 밖으로 본다.
+    허용 목록(화이트리스트)으로 모든 낯선 단어를 막으면
+    'ここで一気に株価が落ちている理由は何？' 같은 자연스러운 질문까지 범위 밖이 된다.
+    그래서 명확히 무관한 것(암호자산·원자재·환율·타국 지수·잡담·다른 종목 티커)만,
+    그리고 그것이 현재 a.ticker / a.company / a.items 등에 없을 때만 차단한다.
+    예: '비트코인은 왜 올랐어?' 의 '비트코인' 은 이 구간(종목·근거)과 무관하므로 범위 밖으로 본다.
     """
-    qt = _tokens(question)
-    if not qt:
-        return []
-    known: set[str] = set()
-    for txt in (a.ticker, a.company, a.market_ticker, a.sector_ticker or ""):
-        known |= _tokens(txt)
-    for e in a.items:
-        known |= _tokens(f"{e['title']} {e['snippet']} {e.get('publisher', '')}")
-    unknown = []
-    for t in qt:
-        if any(g in t or t in g for g in _QA_GENERIC_WORDS):
-            continue
-        if any(t in k or k in t for k in known):
-            continue
-        unknown.append(t)
-    return unknown
+    q = (question or "").lower()
+    ctx = _qa_context_text(a)
+    hits: list[str] = []
+    for term in _OUT_OF_TOPIC_ASSETS:
+        if _term_in_text(term, q) and not _term_in_text(term, ctx):
+            hits.append(term)
+    hits.extend(_foreign_tickers(question, a, ctx))
+    # 'ビットコイン' 안의 'コイン' 처럼 다른 hit에 포함된 중복은 줄인다
+    return [h for h in dict.fromkeys(hits) if not any(h != o and h in o for o in hits)]
+
+
+def _out_of_scope_reason(a: Analysis, lang: str = "ko") -> str:
+    if lang == "ja":
+        return (f"この期間（{a.start}〜{a.end}）に収集した資料からは答えを見つけられません。 "
+                "自由な対話ではなく「この期間の根拠」に縛られた質問だけを受け付けます。")
+    return (f"이 구간({a.start}~{a.end})에 수집된 자료에서 답을 찾을 수 없습니다. "
+            "자유 대화가 아니라 '이 구간의 근거'에 묶인 질문만 받습니다.")
 
 
 def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
@@ -1585,6 +1672,10 @@ def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
                             "この期間に実際にあった資料と数値だけに答えられます。") if ja else
                            ("이 앱은 값의 예측·매매 추천·목표주가를 다루지 않습니다. "
                             "이 구간에 실제로 있었던 자료와 숫자만 답할 수 있습니다."))}
+    # 명확히 무관한 외부 자산·다른 주제·다른 종목 티커가 질문에 있으면 범위 밖
+    # (다른 종목 이름이 우연히 근거 단어와 겹쳐 '근거 있음'으로 새는 것도 막는다)
+    if _unknown_topic_tokens(q, a):
+        return {"in_scope": False, "kind": "out_of_scope", "reason": _out_of_scope_reason(a, lang)}
     qt = _tokens(q)
     if any(w in q for w in DECOMP_WORDS):
         return {"in_scope": True, "kind": "decomposition", "ids": ["M1"]}
@@ -1613,14 +1704,10 @@ def qa_scope(question: str, a: Analysis, lang: str = "ko") -> dict:
             "市場", "業種", "企業固有", "要因", "変動", "収益率", "出来高", "指数", "寄与",
             "market", "sector"} or (set(cats) & {"market", "sector"}):
         return {"in_scope": True, "kind": "decomposition", "ids": ["M1"]}
-    # 기간의 원인·값 움직임을 묻는 일반 질문: 이 구간의 종목·근거와 무관한 다른 자산명이 없으면 받는다
-    if any(w in q for w in CAUSE_TREND_WORDS) and not _unknown_topic_tokens(q, a):
+    # 기간의 원인·값 움직임을 묻는 일반 질문(무관한 외부 자산·다른 주제는 위에서 이미 걸러짐)
+    if any(w in q for w in CAUSE_TREND_WORDS):
         return {"in_scope": True, "kind": "cause_summary", "ids": ["M1"]}
-    return {"in_scope": False, "kind": "out_of_scope",
-            "reason": ((f"この期間（{a.start}〜{a.end}）に収集した資料からは答えを見つけられません。 "
-                        "自由な対話ではなく「この期間の根拠」に縛られた質問だけを受け付けます。") if ja else
-                       (f"이 구간({a.start}~{a.end})에 수집된 자료에서 답을 찾을 수 없습니다. "
-                        "자유 대화가 아니라 '이 구간의 근거'에 묶인 질문만 받습니다."))}
+    return {"in_scope": False, "kind": "out_of_scope", "reason": _out_of_scope_reason(a, lang)}
 
 
 def _rules_cause_summary(a: Analysis, lang: str = "ko") -> dict:
@@ -1790,7 +1877,10 @@ def run_qa(question: str, a: Analysis, provider: str = "gemini", api_key: str = 
            lang: str = "ko") -> dict:
     ja = lang == "ja"
     scope = qa_scope(question, a, lang=lang)
-    if not scope["in_scope"] or not api_key:
+    # LLM 이 없으면(키 없음) 규칙 기반으로만 답한다.
+    # LLM 이 연결돼 있으면 빈 질문과 명백한 경계(예측·매매 추천)만 앞에서 막고,
+    # 규칙의 out_of_scope 판정은 LLM 에 넘겨 프롬프트(QA_PROMPT)의 in_scope 판정·답변 생성을 받는다.
+    if not api_key or scope.get("kind") in ("empty", "boundary"):
         out = rules_qa(question, a, lang=lang)
         out["scope"] = scope
         return out

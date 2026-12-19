@@ -232,6 +232,49 @@ check("원인·추이 질문: 근거 부족 구간은 한계 문장을 정직하
       and "단정할 수 있는 원인은 제한됩니다" in q_cause_abs["answer"],
       (q_cause_abs.get("evidence_ids"), q_cause_abs["answer"][:120]))
 
+# --- Q&A 미지 단어 필터 오폭 수정: 자연스러운 값 움직임 표현은 받고, 무관한 외부 자산·다른 종목만 거부
+q_ja_natural = core.run_qa("ここで一気に株価が落ちている理由は何？", nv, lang="ja")
+check("ja 'ここで一気に株価が落ちている理由は何？' → in_scope + cause_summary",
+      q_ja_natural["in_scope"] and q_ja_natural["kind"] == "cause_summary"
+      and "2025-01-27" in q_ja_natural["answer"] and q_ja_natural["evidence_ids"][0] == "M1",
+      (q_ja_natural.get("in_scope"), q_ja_natural.get("kind")))
+_ja_nat = ("急に落ちた理由は？", "急にすごい勢いで下がった背景は？", "暴落した背景は？",
+           "急変した理由は？", "반등한 이유는?", "갑자기 떨어진 이유는?")
+check("ja/ko 자연스러운 하락·변동 표현 → cause_summary",
+      all(core.qa_scope(x, nv, lang="ja")["kind"] == "cause_summary" for x in _ja_nat[:4])
+      and all(core.qa_scope(x, nv, lang="ko")["kind"] == "cause_summary" for x in _ja_nat[4:]),
+      [core.qa_scope(x, nv, lang=("ja" if i < 4 else "ko")).get("kind") for i, x in enumerate(_ja_nat)])
+check("ko '여기서 갑자기 주가가 떨어진 이유는 뭐야?' → cause_summary",
+      core.qa_scope("여기서 갑자기 주가가 떨어진 이유는 뭐야?", nv)["kind"] == "cause_summary",
+      core.qa_scope("여기서 갑자기 주가가 떨어진 이유는 뭐야?", nv).get("kind"))
+_off_ja = ("ビットコインはなぜ上がった？", "天気はどう？", "日経平均はなぜ下がった？", "為替はなぜ動いた？",
+           "テスラはなぜ上がった？", "AAPLはなぜ下がった？")
+_off_ko = ("비트코인은 왜 올랐어?", "날씨는 어때?", "환율은 왜 올랐어?", "테슬라가 폭락한 이유는?", "AAPL은 왜 내렸어?")
+check("ja/ko 무관한 외부 자산·다른 주제·다른 종목 티커 → out_of_scope",
+      all(core.qa_scope(x, nv, lang="ja")["kind"] == "out_of_scope" for x in _off_ja)
+      and all(core.qa_scope(x, nv, lang="ko")["kind"] == "out_of_scope" for x in _off_ko),
+      ([core.qa_scope(x, nv, lang="ja").get("kind") for x in _off_ja],
+       [core.qa_scope(x, nv, lang="ko").get("kind") for x in _off_ko]))
+check("현재 종목 티커(NVDA·SOXX)·일반 약어(AI)·현재 회사 별칭은 허용",
+      core.qa_scope("NVDAはなぜ下がった？", nv, lang="ja")["in_scope"]
+      and core.qa_scope("SOXXはなぜ下がった？", nv, lang="ja")["in_scope"]
+      and core.qa_scope("AIのおかげで上がった理由は？", nv, lang="ja")["in_scope"]
+      and core.qa_scope("エヌビディアはなぜ下がった？", nv, lang="ja")["in_scope"]
+      and core.qa_scope("テスラはなぜ上がった？", ts, lang="ja")["in_scope"]
+      and core.qa_scope("TSLAはなぜ上がった？", ts, lang="ja")["in_scope"]
+      and core.qa_scope("엔비디아는 왜 떨어졌어?", nv)["in_scope"],
+      (core.qa_scope("NVDAはなぜ下がった？", nv, lang="ja").get("kind"),
+       core.qa_scope("テスラはなぜ上がった？", ts, lang="ja").get("kind")))
+from dataclasses import replace as _qa_replace  # noqa: E402
+_nv_weather = _qa_replace(nv, items=nv.items + [{"id": "X1", "date": nv.focus_day, "type": "news",
+                                                  "publisher": "x", "title": "天気予報の話題", "snippet": "",
+                                                  "url": ""}])
+check("무관 용어라도 이 구간 근거 본문에 있으면 차단하지 않는다",
+      core._unknown_topic_tokens("天気はなぜ？", _nv_weather) == []
+      and core.qa_scope("天気はなぜ？", _nv_weather, lang="ja")["in_scope"],
+      (core._unknown_topic_tokens("天気はなぜ？", _nv_weather),
+       core.qa_scope("天気はなぜ？", _nv_weather, lang="ja").get("kind")))
+
 # ---------------------------------------------------------------- 9. 케이스북
 section("9. 케이스북(SQLite · JSON)")
 cid = store.save_case({"ticker": "NVDA", "company": "NVIDIA", "start": nv.start, "end": nv.end,
@@ -268,7 +311,7 @@ except llm_mod.LLMError:
     ok_no_key = True
 check("키 없이 호출하면 LLMError", ok_no_key)
 
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 with patch.object(core.llm_mod, "call_json", side_effect=RuntimeError("boom")):
     r_fail = core.run_judgement(nv, provider="gemini", api_key="dummy", allow_network=False)
@@ -279,6 +322,47 @@ check("프롬프트에 구간 표기", nv.start in prompt and nv.end in prompt)
 check("프롬프트에 공시 상태 표기", core.DISCLOSURE_CONFIRMED in prompt)
 check("프롬프트에 근거 id 전부 포함", all(e["id"] in prompt for e in nv.items))
 check("프롬프트에 '추천·예측 금지' 규칙 포함", "추천" in prompt and "예측" in prompt)
+
+# --- run_qa: LLM이 연결돼 있으면 규칙 out_of_scope 질문도 LLM에 넘기고, 경계·빈 질문만 앞에서 막는다
+_mock_llm = MagicMock(return_value=({"in_scope": True, "answer": "테스트 LLM 답변", "evidence_ids": ["E2"]},
+                                    {"model": "dummy-model", "cached": False, "provider": "gemini"}))
+with patch.object(core.llm_mod, "call_json", _mock_llm):
+    r_qa_llm = core.run_qa("金利の影響は？", nv, provider="gemini", api_key="dummy", lang="ja")
+check("LLM 연결 시 규칙 out_of_scope 질문도 LLM에 전달(mode=llm)",
+      r_qa_llm["in_scope"] and r_qa_llm["mode"] == "llm" and r_qa_llm["answer"] == "테스트 LLM 답변"
+      and r_qa_llm["evidence_ids"] == ["E2"] and _mock_llm.call_count == 1
+      and "金利の影響は？" in _mock_llm.call_args[0][0]
+      and (r_qa_llm.get("scope") or {}).get("kind") == "out_of_scope",
+      (r_qa_llm.get("mode"), _mock_llm.call_count, r_qa_llm.get("scope")))
+_mock_b = MagicMock()
+with patch.object(core.llm_mod, "call_json", _mock_b):
+    r_b_llm = core.run_qa("明日上がる？", nv, provider="gemini", api_key="dummy", lang="ja")
+check("LLM 연결 시에도 경계(boundary) 질문은 LLM을 부르지 않고 거부",
+      not r_b_llm["in_scope"] and r_b_llm["kind"] == "boundary" and _mock_b.call_count == 0,
+      (r_b_llm.get("kind"), _mock_b.call_count))
+_mock_e = MagicMock()
+with patch.object(core.llm_mod, "call_json", _mock_e):
+    r_e_llm = core.run_qa("   ", nv, provider="gemini", api_key="dummy", lang="ja")
+check("LLM 연결 시에도 빈 질문은 LLM을 부르지 않는다",
+      not r_e_llm["in_scope"] and r_e_llm["kind"] == "empty" and _mock_e.call_count == 0,
+      (r_e_llm.get("kind"), _mock_e.call_count))
+with patch.object(core.llm_mod, "call_json",
+                  return_value=({"in_scope": False, "reason": "対象外です", "evidence_ids": []},
+                                {"model": "dummy-model", "cached": False, "provider": "gemini"})):
+    r_refuse_llm = core.run_qa("天気はどう？", nv, provider="gemini", api_key="dummy", lang="ja")
+check("LLM이 in_scope=false를 반환하면 llm_refusal로 거부",
+      not r_refuse_llm["in_scope"] and r_refuse_llm["kind"] == "llm_refusal" and r_refuse_llm["mode"] == "llm"
+      and r_refuse_llm["answer"] == "対象外です",
+      (r_refuse_llm.get("kind"), r_refuse_llm.get("answer")))
+r_no_key_qa = core.run_qa("金利の影響は？", nv, provider="gemini", api_key="", lang="ja")
+check("api_key가 비면 계속 규칙 기반(rules)으로 폴백",
+      not r_no_key_qa["in_scope"] and r_no_key_qa["mode"] == "rules" and r_no_key_qa["kind"] == "out_of_scope",
+      (r_no_key_qa.get("mode"), r_no_key_qa.get("kind")))
+with patch.object(core.llm_mod, "call_json", side_effect=RuntimeError("boom")):
+    r_fail_qa = core.run_qa("金利の影響は？", nv, provider="gemini", api_key="dummy", lang="ja")
+check("LLM 실패 시 run_qa도 규칙 답변으로 폴백(오류 기록)",
+      not r_fail_qa["in_scope"] and r_fail_qa["mode"] == "rules" and "error" in r_fail_qa,
+      (r_fail_qa.get("mode"), r_fail_qa.get("error")))
 
 # ---------------------------------------------------------------- 11. 日本語(ja)
 section("11. 日本語(ja) 切り替え — プリセット・ルール・仮説・Q&A・プロンプト")
