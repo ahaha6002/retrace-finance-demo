@@ -66,11 +66,11 @@ T: dict[str, dict[str, str]] = {
         "sector_input": "업종 프록시 ETF (비우면 자동)",
         "window_caption": "구간 직접 지정",
         "quick_range_caption": "빠른 기간 설정",
-        "quick_1m": "📅 1개월",
-        "quick_3m": "📅 3개월",
-        "quick_6m": "📅 6개월",
-        "quick_1y": "📅 1년",
-        "quick_2y": "📅 2년",
+        "quick_1m": "1개월",
+        "quick_3m": "3개월",
+        "quick_6m": "6개월",
+        "quick_1y": "1년",
+        "quick_2y": "2년",
         "quick_1m_help": "최근 30일 (~오늘)",
         "quick_3m_help": "최근 90일 (~오늘)",
         "quick_6m_help": "최근 180일 (~오늘)",
@@ -140,6 +140,9 @@ T: dict[str, dict[str, str]] = {
         "flow_col_gap": "시가 갭",
         "flow_col_ev": "그날의 자료",
         "flow_col_phase": "구간",
+        "flow_links_title": "**🔗 참고 URL · 근거 링크**",
+        "flow_links_caption": "이 기간의 흐름에서 참조한 근거를 원문 링크로 모았습니다(본문 줄에는 URL 을 넣지 않습니다).",
+        "flow_links_empty": "표시할 근거 링크가 없습니다.",
         "phase_before": "변동일 전",
         "phase_on": "최대 변동일",
         "phase_after": "변동일 후",
@@ -212,11 +215,11 @@ T: dict[str, dict[str, str]] = {
         "sector_input": "業種プロキシETF（空なら自動）",
         "window_caption": "期間を直接指定",
         "quick_range_caption": "クイック期間設定",
-        "quick_1m": "📅 1ヶ月",
-        "quick_3m": "📅 3ヶ月",
-        "quick_6m": "📅 6ヶ月",
-        "quick_1y": "📅 1年",
-        "quick_2y": "📅 2年",
+        "quick_1m": "1ヶ月",
+        "quick_3m": "3ヶ月",
+        "quick_6m": "6ヶ月",
+        "quick_1y": "1年",
+        "quick_2y": "2年",
         "quick_1m_help": "直近30日（〜今日）",
         "quick_3m_help": "直近90日（〜今日）",
         "quick_6m_help": "直近180日（〜今日）",
@@ -286,6 +289,9 @@ T: dict[str, dict[str, str]] = {
         "flow_col_gap": "寄り付きギャップ",
         "flow_col_ev": "その日の資料",
         "flow_col_phase": "区分",
+        "flow_links_title": "**🔗 参照URL・根拠リンク**",
+        "flow_links_caption": "この期間の流れで参照した根拠を原文リンクにまとめました（本文にはURLを載せません）。",
+        "flow_links_empty": "表示する根拠リンクはありません。",
         "phase_before": "変動日前",
         "phase_on": "最大変動日",
         "phase_after": "変動日後",
@@ -589,10 +595,13 @@ with st.sidebar:
                     st.rerun()
         market = st.text_input(tr(lang, "market_input"), key="market_custom")
         sector = st.text_input(tr(lang, "sector_input"), key="sector_custom")
-        # 「최근 1/3/6개월 · 1/2년 (~오늘)」 원클릭 기간 설정 (5개를 한 줄에 컴팩트하게)
+        # 「최근 1/3/6개월 · 1/2년 (~오늘)」 원클릭 기간 설정
+        # 사이드바 폭에서도 라벨이 잘리지 않게 2단(상단 3열: 1/3/6개월, 하단 2열: 1/2년)으로 배치한다.
         st.caption(tr(lang, "quick_range_caption"))
         _today = dt.date.today()
-        _rcols = st.columns(len(QUICK_RANGE_DAYS), gap="small")
+        _rcols = []
+        for _ri in range(0, len(QUICK_RANGE_DAYS), 3):
+            _rcols.extend(st.columns(len(QUICK_RANGE_DAYS[_ri:_ri + 3]), gap="small"))
         for _ri, (_rk, _rdays) in enumerate(QUICK_RANGE_DAYS):
             with _rcols[_ri]:
                 if st.button(tr(lang, f"quick_{_rk}"), key=f"quick_range_{_rk}", width="stretch",
@@ -824,12 +833,30 @@ if flow.get("sections"):
     st.divider()
     st.markdown(tr(lang, "flow_section"))
     st.caption(tr(lang, "flow_caption"))
-    with st.container(border=True):
-        st.markdown(f"**{flow['summary']}**")
-        for sec in flow["sections"]:
-            st.markdown(f"**{sec['heading']}**")
-            for line in sec["lines"]:
-                st.markdown(line)
+    # 왼쪽: 흐름 본문(차트 사실 + 근거 ID, URL 없음) / 오른쪽: 참고 URL·근거 링크 블록
+    flow_col, url_col = st.columns([1.8, 1.0], gap="medium")
+    with flow_col:
+        with st.container(border=True):
+            st.markdown(f"**{flow['summary']}**")
+            for sec in flow["sections"]:
+                st.markdown(f"**{sec['heading']}**")
+                for line in sec["lines"]:
+                    st.markdown(line)
+    with url_col:
+        with st.container(border=True):
+            st.markdown(tr(lang, "flow_links_title"))
+            st.caption(tr(lang, "flow_links_caption"))
+            _links = flow.get("links") or []
+            if not _links:
+                st.caption(tr(lang, "flow_links_empty"))
+            for lk in _links:
+                # 오른쪽 블록은 링크 목록만 컴팩트하게: ID · 날짜 · 유형 — 제목 (발행처·시점 메모는 본문 줄에 있음)
+                _llabel = (f"{lk['id']} · {lk['date']} · {lk.get('type_label') or lk.get('type', '')}"
+                           + f" — {lk['title']}")
+                if (lk.get("url") or "").startswith("http"):
+                    st.markdown(f"- [{_llabel}]({lk['url']})")
+                else:
+                    st.markdown(f"- {_llabel}")
     if flow.get("timeline"):
         with st.expander(tr(lang, "flow_timeline"), expanded=False):
             phase_key = {"before": "phase_before", "on": "phase_on", "after": "phase_after"}

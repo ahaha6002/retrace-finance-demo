@@ -1847,13 +1847,15 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
     - 가격·거래량·갭·상대분해는 로컬 계산값(analysis)만 사용한다(추측 없음).
     - 근거가 없는 날의 움직임은 '기록된 공시/보도 없음'이라고 정직하게 쓰고, 인과는 단정하지 않는다.
     - 반환값의 sections[].lines 와 timeline 은 그대로 화면에 그릴 수 있는 문장·행으로 만든다(ko/ja).
+      본문 줄에는 URL 을 넣지 않고 근거 ID([E1])만 표기한다. 참조한 근거 링크 목록은
+      links(id·date·type·type_label·publisher·title·url·note)로 따로 돌려준다.
     """
     ja = lang == "ja"
     df = a.prices
     sub = df.loc[a.start:a.end]
     if len(sub) < 2:
         return {"start": a.start, "end": a.end, "focus_day": a.focus_day,
-                "summary": "", "sections": [], "timeline": []}
+                "summary": "", "sections": [], "timeline": [], "links": []}
 
     dates = [d.strftime("%Y-%m-%d") for d in sub.index]
     stats = a.stats or {}
@@ -1904,14 +1906,13 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         return (f"最大変動日の {n}営業日後" if ja else f"최대 변동일 {n}거래일 후")
 
     def ev_line(e: dict, note: str = "") -> str:
+        """본문용 근거 줄 — URL 없이 근거 ID 와 제목만 남긴다(링크는 links/오른쪽 블록으로)."""
         tl = type_label(e["type"], lang)
         pub = ev_field(e, "publisher", lang)
         title = ev_field(e, "title", lang)
-        txt = f"{e['id']} · {e.get('date','')} · {tl}" + (f" · {pub}" if pub else "") + f" — {title}"
+        txt = f"[{e['id']}] {e.get('date','')} · {tl}" + (f" · {pub}" if pub else "") + f" — {title}"
         if note:
             txt += (f"（{note}）" if ja else f" ({note})")
-        if (e.get("url") or "").startswith("http"):
-            return f"- [{txt}]({e['url']})"
         return f"- {txt}"
 
     def day_desc(row: dict) -> str:
@@ -2119,11 +2120,26 @@ def period_flow(a: Analysis, lang: str = "ko") -> dict:
         {"key": "on", "heading": headings[1], "lines": on_lines, "n_days": 1},
         {"key": "after", "heading": headings[2], "lines": after_lines, "n_days": len(after_rows)},
     ]
+    # 이 기간의 흐름에서 참조한 근거 링크 목록(시간순·중복 제거) — 화면의 오른쪽 URL 블록용
+    links: list[dict] = []
+    _seen: set[str] = set()
+    for e in sorted(before_ev + on_ev + after_ev, key=lambda x: (x.get("date", ""), x.get("id", ""))):
+        if e["id"] in _seen:
+            continue
+        _seen.add(e["id"])
+        links.append({
+            "id": e["id"], "date": e.get("date", ""), "type": e.get("type", ""),
+            "type_label": type_label(e.get("type", ""), lang),
+            "publisher": ev_field(e, "publisher", lang),
+            "title": ev_field(e, "title", lang),
+            "url": e.get("url") or "",
+            "note": rel_note(e.get("date", "")),
+        })
     return {
         "start": a.start, "end": a.end, "focus_day": big_day,
         "big_ret": round(big_ret, 2), "before_return": round(before_ret, 2),
         "after_return": round(after_ret, 2), "window_return": round(win_ret, 2),
-        "summary": summary, "sections": sections, "timeline": day_rows,
+        "summary": summary, "sections": sections, "timeline": day_rows, "links": links,
     }
 
 

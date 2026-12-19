@@ -581,10 +581,17 @@ check("snap_range: 옵션 안의 날짜는 그대로",
       == (_dt.date(2025, 1, 13), _dt.date(2025, 2, 7)))
 check("data_mode 라디오: 선택지 ['live','demo'], index=0, key='data_mode'",
       'tr(lang, "mode_label"), ["live", "demo"], index=0, key="data_mode"' in app_src)
-check("T 에 1/3/6개월·1/2년 버튼 문구(한·일)와 대표 종목 캡션·SPY 라벨 존재",
-      all(s in app_src for s in ("📅 1개월", "📅 3개월", "📅 6개월", "📅 1년", "📅 2년",
-                                 "📅 1ヶ月", "📅 3ヶ月", "📅 6ヶ月", "📅 1年", "📅 2年",
-                                 "quick_tickers_caption", "SPY (S&P 500)")))
+check("T 에 1/3/6개월·1/2년 버튼 문구(한·일, 이모지 없이 텍스트만)와 대표 종목 캡션·SPY 라벨 존재",
+      all(s in app_src for s in ('"quick_1m": "1개월"', '"quick_3m": "3개월"',
+                                 '"quick_6m": "6개월"', '"quick_1y": "1년"',
+                                 '"quick_2y": "2년"', '"quick_1m": "1ヶ月"',
+                                 '"quick_3m": "3ヶ月"', '"quick_6m": "6ヶ月"',
+                                 '"quick_1y": "1年"', '"quick_2y": "2年"',
+                                 "quick_tickers_caption", "SPY (S&P 500)"))
+      and "📅 1개월" not in app_src and "📅 1ヶ月" not in app_src)
+check("빠른 기간 버튼은 2단 배치(상위 3열: 1/3/6개월 · 하위 2열: 1/2년) — 한 줄 5열 아님",
+      "len(QUICK_RANGE_DAYS[_ri:_ri + 3])" in app_src
+      and "st.columns(len(QUICK_RANGE_DAYS), gap=\"small\")" not in app_src)
 check("빠른 기간 5종: 30/90/180/365/730일 · custom 초기값 90일",
       _app_ns["QUICK_RANGE_DAYS"] == (("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365), ("2y", 730))
       and _app_ns["DEFAULT_CUSTOM_DAYS"] == 90,
@@ -694,9 +701,35 @@ check("기간의 흐름 타임라인: 거래일 수와 단계 구분",
       and sum(1 for r in fl_nv["timeline"] if r["phase"] == "on") == 1
       and next(r for r in fl_nv["timeline"] if r["date"] == "2025-01-27")["ret"] == -16.97,
       (len(fl_nv["timeline"]), nv.stats["n_days"]))
+check("기간의 흐름 본문 근거 줄은 [E1] ID 형식 · URL 없음(ko/ja)·타임라인 근거 텍스트에도 URL 없음",
+      all("http" not in l for s in (fl_nv["sections"] + fl_nv_ja["sections"]) for l in s["lines"])
+      and all("http" not in " ".join(r["evidence"]) and "http" not in ", ".join(r["evidence_ids"])
+              for r in fl_nv["timeline"])
+      and "- [E1] 2025-01-13" in _before_nv,
+      _before_nv[-200:])
+check("기간의 흐름 links: 참조된 근거 목록(시간순·id/date/type/type_label/publisher/title/url 포함) — NVDA",
+      [x["id"] for x in fl_nv["links"]] == ["E1", "E6", "E2", "E3", "E4", "E5"]
+      and all({"id", "date", "type", "type_label", "publisher", "title", "url"} <= set(x)
+              for x in fl_nv["links"])
+      and next(x for x in fl_nv["links"] if x["id"] == "E6")["url"].startswith("https://www.wired.com")
+      and next(x for x in fl_nv["links"] if x["id"] == "E5")["url"] == ""
+      and next(x for x in fl_nv["links"] if x["id"] == "E1")["type_label"] == "공시",
+      fl_nv["links"])
+check("기간의 흐름 links ja: 유형 라벨과 제목이 일본어",
+      all(x["type_label"] in ("開示", "報道", "市場データ") for x in fl_nv_ja["links"])
+      and next(x for x in fl_nv_ja["links"] if x["id"] == "E1")["type_label"] == "開示"
+      and any(x["id"] == "E2" and "Tech stocks" in x["title"] for x in fl_nv_ja["links"]),
+      fl_nv_ja["links"][:2])
+check("기간의 흐름 links: TSLA·AMD 도 참조 근거를 links 로 반환",
+      len(fl_ts["links"]) >= 3 and any(x["id"] == "T1" for x in fl_ts["links"])
+      and any(x["id"] == "D1" for x in fl_amd["links"]),
+      ([x["id"] for x in fl_ts["links"]], [x["id"] for x in fl_amd["links"]]))
 check("앱 소스: 기간의 흐름·인과의 연결 포인트 표시 코드 존재",
       "core.period_flow(a, lang=lang)" in app_src and "link_reason_label" in app_src
       and 'card.get("link_reason")' in app_src)
+check("앱 소스: 기간의 흐름은 2컬럼(왼쪽 본문 + 오른쪽 참고 URL 블록)으로 표시",
+      "flow_col, url_col = st.columns([1.8, 1.0], gap=\"medium\")" in app_src
+      and 'flow.get("links")' in app_src and "flow_links_title" in app_src)
 check("앱 소스: 케이스북 저장·탭 UI 제거(st.tabs·save_case 없음)",
       "st.tabs(" not in app_src and "save_case" not in app_src
       and "save_section" not in app_src and "tab_case" not in app_src)
@@ -734,6 +767,17 @@ if "--fast" not in sys.argv:
               any("다음 거래일 2025-01-28" in m.value and "+8.93%" in m.value for m in at.markdown)
               and any("최대 변동일 이후에는 수집된 공시·보도가 없습니다" in m.value for m in at.markdown),
               [m.value[:70] for m in at.markdown if "2025-01-28" in m.value][:2])
+        check("앱 기간의 흐름: 본문 근거 줄은 [E1] 형식·URL 없음",
+              any(m.value.startswith("- [E1] 2025-01-13") and "http" not in m.value
+                  for m in at.markdown)
+              and any(m.value.startswith("- [E2] 2025-01-27") and "http" not in m.value
+                      for m in at.markdown),
+              [m.value[:80] for m in at.markdown if m.value.startswith("- [E")][:3])
+        check("앱 기간의 흐름: 오른쪽 참고 URL 블록에 근거 링크(E6 외부 URL) 표시",
+              any("참고 URL" in m.value for m in at.markdown)
+              and any(m.value.startswith("- [E6 · 2025-01-25") and "https://www.wired.com" in m.value
+                      for m in at.markdown),
+              [m.value[:90] for m in at.markdown if m.value.startswith("- [E6")][:2])
         check("케이스북 저장 버튼이 화면에 없음",
               not any("케이스로 저장" in b.label for b in at.button)
               and not any("저장했습니다" in s.value for s in at.success),
@@ -788,6 +832,13 @@ if "--fast" not in sys.argv:
               and any("🔗 因果のつながり" in m.value for m in at_ja.markdown)
               and any("翌営業日 2025-01-28" in m.value for m in at_ja.markdown),
               [m.value[:60] for m in at_ja.markdown if "期間の流れ" in m.value or "🔗" in m.value][:3])
+        check("ja 기간の流れ: 본문 [E1] URL 없음 · 右「参照URL・根拠リンク」ブロックに E6 リンク",
+              any(m.value.startswith("- [E1] 2025-01-13") and "http" not in m.value
+                  for m in at_ja.markdown)
+              and any("参照URL・根拠リンク" in m.value for m in at_ja.markdown)
+              and any(m.value.startswith("- [E6 · 2025-01-25") and "https://www.wired.com" in m.value
+                      for m in at_ja.markdown),
+              [m.value[:90] for m in at_ja.markdown if m.value.startswith("- [E6")][:2])
         at_ja.text_area(key="hypo_text").set_value("中国の競合の影響で下がった")
         at_ja.run()
         next(b for b in at_ja.button if b.label == "仮説を検証").click()
@@ -897,9 +948,11 @@ if "--fast" not in sys.argv:
         check("대표 종목 버튼 9개(SPY 포함) 표시",
               {"SPY (S&P 500)", "NVDA", "AAPL", "TSLA", "MSFT", "AMD", "META", "GOOGL", "AMZN"}
               <= custom_btns, sorted(custom_btns))
-        check("빠른 기간 버튼 5개(1/3/6개월·1/2년, 한국어) 표시",
-              {"📅 1개월", "📅 3개월", "📅 6개월", "📅 1년", "📅 2년"} <= custom_btns, sorted(custom_btns))
-        next(b for b in at_c.button if b.label == "📅 1개월").click()
+        check("빠른 기간 버튼 5개(1/3/6개월·1/2년, 한국어, 이모지 없는 텍스트 라벨) 표시",
+              {"1개월", "3개월", "6개월", "1년", "2년"} <= custom_btns
+              and not any("📅" in _lbl or "..." in _lbl for _lbl in custom_btns),
+              sorted(custom_btns))
+        next(b for b in at_c.button if b.label == "1개월").click()
         at_c.run()
         w0_1m, w1_1m = at_c.session_state["win0"], at_c.session_state["win1"]
         check("1개월 버튼 → today-30 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
@@ -908,7 +961,7 @@ if "--fast" not in sys.argv:
               and 0 <= (today - w1_1m).days <= 5
               and (w1_1m - w0_1m).days >= 14,
               (w0_1m, w1_1m, [e.value for e in at_c.exception]))
-        next(b for b in at_c.button if b.label == "📅 3개월").click()
+        next(b for b in at_c.button if b.label == "3개월").click()
         at_c.run()
         w0_3m, w1_3m = at_c.session_state["win0"], at_c.session_state["win1"]
         check("3개월 버튼 → today-90 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
@@ -921,21 +974,21 @@ if "--fast" not in sys.argv:
               any(m.label.startswith("최대 변동일 (") for m in at_c.metric)
               and any("기간의 흐름" in m.value for m in at_c.markdown),
               [m.label for m in at_c.metric])
-        next(b for b in at_c.button if b.label == "📅 6개월").click()
+        next(b for b in at_c.button if b.label == "6개월").click()
         at_c.run()
         w0_6m = at_c.session_state["win0"]
         check("6개월 버튼 → today-180 근처, 예외 0",
               len(at_c.exception) == 0 and w0_6m < w0_3m
               and abs((w0_6m - (today - _dt.timedelta(days=180))).days) <= 4,
               (w0_6m, [e.value for e in at_c.exception]))
-        next(b for b in at_c.button if b.label == "📅 1년").click()
+        next(b for b in at_c.button if b.label == "1년").click()
         at_c.run()
         w0_1y = at_c.session_state["win0"]
         check("1년 버튼 → today-365 근처, 예외 0",
               len(at_c.exception) == 0 and w0_1y < w0_6m
               and abs((w0_1y - (today - _dt.timedelta(days=365))).days) <= 4,
               (w0_1y, [e.value for e in at_c.exception]))
-        next(b for b in at_c.button if b.label == "📅 2년").click()
+        next(b for b in at_c.button if b.label == "2년").click()
         at_c.run()
         w0_2y = at_c.session_state["win0"]
         check("2년 버튼 → today-730 근처, 예외 0 · 분석 지표 생성",
@@ -991,12 +1044,13 @@ if "--fast" not in sys.argv:
         at_ja_c.session_state["win1"] = today
         at_ja_c.run()
         ja_btns = {b.label for b in at_ja_c.button}
-        check("ja 빠른 기간 버튼 5개(1/3/6ヶ月·1/2年)·대표 종목 버튼 표시",
+        check("ja 빠른 기간 버튼 5개(1/3/6ヶ月·1/2年, 텍스트만)·대표 종목 버튼 표시",
               len(at_ja_c.exception) == 0
-              and {"📅 1ヶ月", "📅 3ヶ月", "📅 6ヶ月", "📅 1年", "📅 2年",
-                   "SPY (S&P 500)", "NVDA"} <= ja_btns,
+              and {"1ヶ月", "3ヶ月", "6ヶ月", "1年", "2年",
+                   "SPY (S&P 500)", "NVDA"} <= ja_btns
+              and not any("📅" in _lbl or "..." in _lbl for _lbl in ja_btns),
               (sorted(ja_btns)[:14], [e.value for e in at_ja_c.exception]))
-        next(b for b in at_ja_c.button if b.label == "📅 6ヶ月").click()
+        next(b for b in at_ja_c.button if b.label == "6ヶ月").click()
         at_ja_c.run()
         check("ja 6ヶ月 버튼 동작",
               len(at_ja_c.exception) == 0
