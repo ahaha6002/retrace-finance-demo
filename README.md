@@ -34,7 +34,7 @@
 # 1) 依存パッケージ（初回だけ）
 python -m pip install -r requirements.txt
 
-# 2) ロジックの自己検査（ネット不要・218項目）
+# 2) ロジックの自己検査（ネット不要・326項目）
 python selftest.py
 
 # 3) 起動
@@ -46,6 +46,7 @@ streamlit run app.py
 ### LLM を使う場合（任意）
 
 サイドバーの `LLM 판정 (선택)` で提供者を選び、APIキーを入れるだけ（コードには書きません）。
+同じ expander の **🔌 接続テスト / 🔌 연결 테스트** ボタンで、その場で疎通を確認できます（成功: `✅ 接続に成功しました (provider / model)`、失敗: 理由つき `❌ 接続に失敗しました: ...`）。プロバイダー未選択のままキーだけ入れている場合はヒントを表示します。
 
 ```powershell
 $env:GEMINI_API_KEY="..."     # Google AI Studio（無料枠あり）
@@ -103,7 +104,7 @@ analysis.py     숫자만: 구간 사실 · β 추정(252거래일) · 상대분
 sources.py      수집: yfinance · SEC EDGAR(submissions + 8-K 본문) · GDELT(5초 제한·재시도·캐시) + 검색 로그
 llm.py          Gemini REST / OpenAI 호환 + JSON 파싱 + 프롬프트 해시 캐시(temp 0.2)
 store.py        케이스북 SQLite 모듈 (+ JSON 내보내기, 재수집 diff) — 화면(UI)에서는 제거, 모듈·단위 테스트만 유지
-selftest.py     자체 검증 271항목 (네트워크 불필요, AppTest 포함 · 한국어/日本語 양쪽)
+selftest.py     자체 검증 326항목 (네트워크 불필요, AppTest 포함 · 한국어/日本語 양쪽)
 build_cache.py  가격 캐시 빌더
 cache/          가격 CSV · EDGAR 캐시 · 링크/LLM 캐시
 evidence/       프리셋 2건 (NVDA 2025-01 / TSLA 2024-10: 근거 + 사전 생성 답변)
@@ -164,7 +165,7 @@ r_stock ≈ α + β_mkt·r_mkt + β_sec·r_sec_resid + ε        r_sec_resid = r
 ## 6. 検証結果（このプロトタイプで実際に実行したもの）
 
 ```
-python selftest.py          → 통과 218 / 실패 0
+python selftest.py          → 통과 326 / 실패 0
 streamlit run app.py --help → 起動オプション確認済み
 streamlit run app.py        → ヘッドレス起動・HTTP 200・例外0（AppTest でも同一画面を検証）
 ```
@@ -208,7 +209,7 @@ selftest が見ているもの（抜粋）
 ## 9. 한국어 요약（同じ内容の短縮版）
 
 - **무엇**: 과거 구간을 드래그하면, 그 구간에 실재한 자료만으로 "왜 움직였나"를 **인과 가능성 × 근거 유형** 2축으로 분해하고, **공시가 없다는 사실까지** 보여 주는 Streamlit 앱.
-- **실행**: `pip install -r requirements.txt` → `python selftest.py`(271항목 통과) → `streamlit run app.py`. **API 키 없이** 라이브 수집(기본)으로 동작. 네트워크가 불안하면 사이드바에서 `데모 (캐시·오프라인)`로 바꿉니다.
+- **실행**: `pip install -r requirements.txt` → `python selftest.py`(326항목 통과) → `streamlit run app.py`. **API 키 없이** 라이브 수집(기본)으로 동작. 네트워크가 불안하면 사이드바에서 `데모 (캐시·오프라인)`로 바꿉니다.
 - **세 가지 상태**: 확인됨 / 해당 기간 공시 없음(Absence of Proof) / 판정 보류 — Search Log에 조회 범위를 남김.
 - **검증 6종**: 실재 id·구간 밖 날짜·수치 대조·링크·출처 유형·재현성 → 화면에 `수집 n / 인용 n / 거부 n`.
 - **학습 UX**: 가설 대조(규칙 판정) · 카드별 🔗 인과의 연결 포인트 · 📅 기간의 흐름(최대 변동일 전후 차트×근거) · 근거에 묶인 Q&A(범위 밖·예측은 거부).

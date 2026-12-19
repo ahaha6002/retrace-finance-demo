@@ -365,6 +365,128 @@ check("LLM 실패 시 run_qa도 규칙 답변으로 폴백(오류 기록)",
       not r_fail_qa["in_scope"] and r_fail_qa["mode"] == "rules" and "error" in r_fail_qa,
       (r_fail_qa.get("mode"), r_fail_qa.get("error")))
 
+# ---------------------------------------------------------------- 10.5 LLM 연결 테스트
+section("10.5 LLM 연결 테스트(test_connection — mock HTTP, 예외 안 던짐)")
+
+
+def _mock_http(status=200, payload=None, text="", json_error=False):
+    r = MagicMock()
+    r.status_code = status
+    r.text = text
+    if json_error:
+        r.json.side_effect = ValueError("no json")
+    else:
+        r.json.return_value = payload
+    return r
+
+
+_tc_none = llm_mod.test_connection("none", "k")
+check("test_connection: provider none → ok=False · 'プロバイダーを選択してください'",
+      _tc_none["ok"] is False and _tc_none["provider"] == "none"
+      and _tc_none["message"] == "プロバイダーを選択してください", _tc_none)
+_tc_empty = llm_mod.test_connection("", "k")
+check("test_connection: provider 빈 문자열 → ok=False · 동일 안내",
+      _tc_empty["ok"] is False and _tc_empty["message"] == "プロバイダーを選択してください",
+      _tc_empty)
+_tc_nokey = llm_mod.test_connection("gemini", "")
+check("test_connection: API키 없음 → ok=False · 'APIキーが入力されていません'",
+      _tc_nokey["ok"] is False and _tc_nokey["provider"] == "gemini"
+      and _tc_nokey["message"] == "APIキーが入力されていません", _tc_nokey)
+check("test_connection: lang='ko' 안내 문구는 한국어",
+      llm_mod.test_connection("none", "k", lang="ko")["message"] == "제공자를 선택해 주세요"
+      and llm_mod.test_connection("gemini", "", lang="ko")["message"] == "API 키가 입력되지 않았습니다",
+      (llm_mod.test_connection("none", "k", lang="ko")["message"],
+       llm_mod.test_connection("gemini", "", lang="ko")["message"]))
+_tc_unknown = llm_mod.test_connection("foo", "k")
+check("test_connection: 알 수 없는 provider → ok=False(예외 없음)",
+      _tc_unknown["ok"] is False and "foo" in _tc_unknown["message"], _tc_unknown)
+
+_gem_ok = _mock_http(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+with patch("requests.post", return_value=_gem_ok) as _post:
+    _tc_gem = llm_mod.test_connection("gemini", "gem-key")
+_call = _post.call_args
+check("test_connection: Gemini 200 → ok=True · 기본 모델 gemini-2.5-flash · 메시지 OK",
+      _tc_gem["ok"] is True and _tc_gem["provider"] == "gemini"
+      and _tc_gem["model"] == "gemini-2.5-flash" and _tc_gem["message"] == "OK", _tc_gem)
+check("test_connection: Gemini 요청 URL·key 파라미터·경량 설정(maxOutputTokens 8, temperature 0.0)",
+      _call.args[0] == ("https://generativelanguage.googleapis.com/v1beta/models/"
+                        "gemini-2.5-flash:generateContent")
+      and _call.kwargs["params"] == {"key": "gem-key"}
+      and _call.kwargs["json"]["generationConfig"] == {"maxOutputTokens": 8, "temperature": 0.0}
+      and _call.kwargs["json"]["contents"][0]["parts"][0]["text"] == "Reply with OK"
+      and _call.kwargs["timeout"] == 15,
+      (_call.args, _call.kwargs))
+
+_gem_ok2 = _mock_http(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+with patch("requests.post", return_value=_gem_ok2) as _post:
+    _tc_gem2 = llm_mod.test_connection("gemini", "gem-key", model="gemini-2.5-pro", timeout=5)
+check("test_connection: Gemini 지정 모델·타임아웃 반영",
+      _tc_gem2["ok"] is True and _tc_gem2["model"] == "gemini-2.5-pro"
+      and "models/gemini-2.5-pro:generateContent" in _post.call_args.args[0]
+      and _post.call_args.kwargs["timeout"] == 5,
+      (_tc_gem2, _post.call_args.args[0], _post.call_args.kwargs["timeout"]))
+
+_gem_bad_json = {"error": {"message": "API key not valid. Please pass a valid API key."}}
+with patch("requests.post", return_value=_mock_http(400, _gem_bad_json, text='{"error":{"message":"API key not valid."}}')):
+    _tc_gemb = llm_mod.test_connection("gemini", "bad-key")
+check("test_connection: Gemini 400 → ok=False · JSON error.message 표시('Gemini HTTP 400: ...')",
+      _tc_gemb["ok"] is False and _tc_gemb["provider"] == "gemini"
+      and _tc_gemb["model"] == "gemini-2.5-flash"
+      and _tc_gemb["message"] == "Gemini HTTP 400: API key not valid. Please pass a valid API key.",
+      _tc_gemb)
+_gem_bad_txt = _mock_http(403, text="Forbidden: " + "x" * 300, json_error=True)
+with patch("requests.post", return_value=_gem_bad_txt):
+    _tc_gembt = llm_mod.test_connection("gemini", "bad-key")
+check("test_connection: Gemini 오류 응답이 JSON 이 아니면 text[:180] 표시",
+      _tc_gembt["ok"] is False
+      and _tc_gembt["message"] == "Gemini HTTP 403: " + ("Forbidden: " + "x" * 300)[:180],
+      _tc_gembt)
+
+_oa_ok = _mock_http(200, {"choices": [{"message": {"content": "OK"}}]})
+with patch("requests.post", return_value=_oa_ok) as _post:
+    _tc_oa = llm_mod.test_connection("openai", "sk-test", base_url="https://api.example.com/v1/")
+_call_o = _post.call_args
+check("test_connection: OpenAI 호환 200 → ok=True · 기본 모델 gpt-4o-mini · URL 보정",
+      _tc_oa["ok"] is True and _tc_oa["provider"] == "openai"
+      and _tc_oa["model"] == "gpt-4o-mini" and _tc_oa["message"] == "OK"
+      and _call_o.args[0] == "https://api.example.com/v1/chat/completions"
+      and _call_o.kwargs["headers"] == {"Authorization": "Bearer sk-test"}
+      and _call_o.kwargs["json"]["model"] == "gpt-4o-mini"
+      and _call_o.kwargs["json"]["max_tokens"] == 8
+      and _call_o.kwargs["json"]["temperature"] == 0.0,
+      (_tc_oa, _call_o.args, _call_o.kwargs))
+with patch("requests.post", return_value=_oa_ok) as _post:
+    _tc_oa2 = llm_mod.test_connection("openai", "sk-test")
+check("test_connection: OpenAI base URL 미지정 → api.openai.com/v1/chat/completions",
+      _tc_oa2["ok"] is True
+      and _post.call_args.args[0] == "https://api.openai.com/v1/chat/completions",
+      (_tc_oa2, _post.call_args.args))
+with patch("requests.post", return_value=_oa_ok) as _post:
+    _tc_oa3 = llm_mod.test_connection("openai", "sk-test",
+                                      base_url="http://localhost:11434/v1/chat/completions")
+check("test_connection: OpenAI base URL 이 /chat/completions 로 끝나면 중복으로 붙이지 않음",
+      _tc_oa3["ok"] is True
+      and _post.call_args.args[0] == "http://localhost:11434/v1/chat/completions",
+      (_tc_oa3, _post.call_args.args))
+
+with patch("requests.post", return_value=_mock_http(401, {"error": {"message": "Incorrect API key provided"}})):
+    _tc_oab = llm_mod.test_connection("openai", "sk-bad")
+check("test_connection: OpenAI 401 → ok=False · 오류 상세 표시",
+      _tc_oab["ok"] is False
+      and _tc_oab["message"] == "OpenAI HTTP 401: Incorrect API key provided",
+      _tc_oab)
+
+from requests.exceptions import Timeout as _ReqTimeout  # noqa: E402
+with patch("requests.post", side_effect=_ReqTimeout("timed out")):
+    _tc_to = llm_mod.test_connection("gemini", "k")
+check("test_connection: 타임아웃 예외 → 던지지 않고 ok=False · 'Timeout: timed out'",
+      _tc_to["ok"] is False and _tc_to["provider"] == "gemini"
+      and _tc_to["message"] == "Timeout: timed out", _tc_to)
+with patch("requests.post", side_effect=ConnectionError("network down")):
+    _tc_ex = llm_mod.test_connection("openai", "k")
+check("test_connection: 연결 예외 → 던지지 않고 ok=False · 'ConnectionError: network down'",
+      _tc_ex["ok"] is False and _tc_ex["message"] == "ConnectionError: network down", _tc_ex)
+
 # ---------------------------------------------------------------- 11. 日本語(ja)
 section("11. 日本語(ja) 切り替え — プリセット・ルール・仮説・Q&A・プロンプト")
 r_nv_ja = core.run_judgement(nv, allow_network=False, lang="ja")
@@ -1321,6 +1443,121 @@ if "--fast" not in sys.argv:
               and "プロバイダーを選び API キーを入れると" in _sidebar_md(at_unset),
               ([m.value[:140] for m in at_unset.sidebar.markdown],
                [e.value for e in at_unset.exception]))
+
+        # --- 17. LLM 연결 테스트 버튼(🔌) — 성공·실패·힌트
+        section("17. LLM 연결 테스트 버튼(🔌 연결 테스트 / 🔌 接続テスト) — AppTest")
+        _lt_ok = {"ok": True, "provider": "gemini", "model": "gemini-2.5-flash", "message": "OK"}
+        _llm_meta_ok = {"model": "gemini-2.5-flash", "cached": False, "provider": "gemini"}
+        with _patch.object(core.llm_mod, "call_json",
+                           return_value=(copy.deepcopy(_cached_nv), dict(_llm_meta_ok))), \
+                _patch.object(llm_mod, "test_connection", return_value=dict(_lt_ok)) as _mock_tc:
+            at_lt = AppTest.from_file("app.py", default_timeout=180)
+            at_lt.session_state["data_mode"] = "demo"
+            at_lt.session_state["llm_provider"] = "gemini"
+            at_lt.session_state["llm_key"] = "dummy-key"
+            at_lt.session_state["llm_model"] = "gemini-2.5-flash"
+            at_lt.session_state["llm_base"] = ""
+            at_lt.session_state["llm_prefer_cached"] = False
+            at_lt.run()
+            _lt_btn = next((b for b in at_lt.button if b.key == "llm_test_btn"), None)
+            check("17-1 사이드바 LLM expander 에 '🔌 연결 테스트' 버튼(ko) 존재 · 누르기 전 호출 0",
+                  len(at_lt.exception) == 0 and _lt_btn is not None
+                  and _lt_btn.label == "🔌 연결 테스트" and _mock_tc.call_count == 0,
+                  (None if _lt_btn is None else _lt_btn.label, [e.value for e in at_lt.exception]))
+            _lt_btn.click()
+            at_lt.run()
+            _lt_res = at_lt.session_state["llm_test_result"]
+            check("17-2 성공 결과: SS[llm_test_result] 저장 + '✅ 연결에 성공했습니다 (gemini / gemini-2.5-flash)'",
+                  len(at_lt.exception) == 0
+                  and isinstance(_lt_res, dict) and _lt_res.get("ok") is True
+                  and _lt_res.get("provider") == "gemini"
+                  and _lt_res.get("model") == "gemini-2.5-flash"
+                  and _lt_res.get("message") == "OK" and _lt_res.get("lang") == "ko"
+                  and any("연결에 성공했습니다 (gemini / gemini-2.5-flash)" in s.value
+                          for s in at_lt.success),
+                  (_lt_res, [s.value for s in at_lt.success], [e.value for e in at_lt.exception]))
+            check("17-3 클릭 시 test_connection(provider, key, model=, base_url=) 호출 · 결과에 키 원문 없이 지문만",
+                  _mock_tc.call_count == 1
+                  and _mock_tc.call_args.args[:2] == ("gemini", "dummy-key")
+                  and _mock_tc.call_args.kwargs.get("model") == "gemini-2.5-flash"
+                  and _mock_tc.call_args.kwargs.get("base_url") == ""
+                  and bool(_lt_res.get("key_fp")) and len(_lt_res["key_fp"]) == 8
+                  and "dummy-key" not in json.dumps(_lt_res, ensure_ascii=False),
+                  (_mock_tc.call_args, _lt_res))
+
+        _lt_err_msg = "Gemini HTTP 400: API key not valid. Please pass a valid API key."
+        with _patch.object(core.llm_mod, "call_json", side_effect=RuntimeError(_lt_err_msg)), \
+                _patch.object(llm_mod, "test_connection",
+                              return_value={"ok": False, "provider": "gemini",
+                                            "model": "gemini-2.5-flash", "message": _lt_err_msg}):
+            at_ltf = AppTest.from_file("app.py", default_timeout=180)
+            at_ltf.session_state["data_mode"] = "demo"
+            at_ltf.session_state["llm_provider"] = "gemini"
+            at_ltf.session_state["llm_key"] = "bad-key"
+            at_ltf.session_state["llm_prefer_cached"] = False
+            at_ltf.run()
+            next(b for b in at_ltf.button if b.key == "llm_test_btn").click()
+            at_ltf.run()
+            _ltf_errs = [e.value for e in at_ltf.error]
+            _ltf_smd = _sidebar_md(at_ltf)
+            check("17-4 실패 결과: '❌ 연결 실패: Gemini HTTP 400: ...' + 상태줄 일치(규칙 폴백·오류 이유)",
+                  len(at_ltf.exception) == 0
+                  and any(f"연결 실패: {_lt_err_msg}" in e for e in _ltf_errs)
+                  and at_ltf.session_state["llm_test_result"]["ok"] is False
+                  and "🟡 판정 방식: 규칙 (LLM 실패 → 자동 폴백)" in _ltf_smd
+                  and f"LLM 오류: RuntimeError: {_lt_err_msg}" in _ltf_smd,
+                  (_ltf_errs, _ltf_smd, [e.value for e in at_ltf.exception]))
+
+        _cached_nv_ja = core.load_preset("NVDA_2025-01").get("answer_cached_ja") or _cached_nv
+        with _patch.object(core.llm_mod, "call_json",
+                           return_value=(copy.deepcopy(_cached_nv_ja), dict(_llm_meta_ok))), \
+                _patch.object(llm_mod, "test_connection", return_value=dict(_lt_ok)) as _mock_tc_ja:
+            at_ltja = AppTest.from_file("app.py", default_timeout=180)
+            at_ltja.session_state["data_mode"] = "demo"
+            at_ltja.session_state["ui_lang"] = "日本語"
+            at_ltja.session_state["llm_provider"] = "gemini"
+            at_ltja.session_state["llm_key"] = "dummy-key"
+            at_ltja.session_state["llm_prefer_cached"] = False
+            at_ltja.run()
+            _ja_btn = next((b for b in at_ltja.button if b.key == "llm_test_btn"), None)
+            check("17-5 ja: 버튼 라벨 '🔌 接続テスト'",
+                  len(at_ltja.exception) == 0 and _ja_btn is not None
+                  and _ja_btn.label == "🔌 接続テスト" and _mock_tc_ja.call_count == 0,
+                  (None if _ja_btn is None else _ja_btn.label, [e.value for e in at_ltja.exception]))
+            _ja_btn.click()
+            at_ltja.run()
+            check("17-6 ja 성공: '✅ 接続に成功しました (gemini / gemini-2.5-flash)' · lang='ja' 저장",
+                  len(at_ltja.exception) == 0
+                  and any("接続に成功しました (gemini / gemini-2.5-flash)" in s.value
+                          for s in at_ltja.success)
+                  and at_ltja.session_state["llm_test_result"].get("lang") == "ja",
+                  (at_ltja.session_state.get("llm_test_result"),
+                   [s.value for s in at_ltja.success], [e.value for e in at_ltja.exception]))
+
+        with _patch.object(core.llm_mod, "call_json") as _hint_call:
+            at_hint = AppTest.from_file("app.py", default_timeout=180)
+            at_hint.session_state["data_mode"] = "demo"
+            at_hint.session_state["ui_lang"] = "日本語"
+            at_hint.session_state["llm_provider"] = "none"
+            at_hint.session_state["llm_key"] = "some-key"
+            at_hint.session_state["llm_prefer_cached"] = False
+            at_hint.run()
+            check("17-7 LLM ON + 키 입력 + 제공자 none → 힌트 'プロバイダーを選んでください' · LLM 호출 없음(키 무시)",
+                  len(at_hint.exception) == 0 and _hint_call.call_count == 0
+                  and any("プロバイダーを選んでください" in i.value for i in at_hint.info)
+                  and "⚪ 判定方式: ルール（LLM未設定）" in _sidebar_md(at_hint)
+                  and '"llm_provider_hint": "프로바이더를 선택해 주세요"' in app_src,
+                  ([i.value for i in at_hint.info],
+                   [m.value[:90] for m in at_hint.sidebar.markdown], _hint_call.call_count))
+            next(b for b in at_hint.button if b.key == "llm_test_btn").click()
+            at_hint.run()
+            check("17-8 ja 제공자 none 에서 테스트 버튼 → '❌ 接続に失敗しました: プロバイダーを選択してください'",
+                  len(at_hint.exception) == 0 and _hint_call.call_count == 0
+                  and any("接続に失敗しました: プロバイダーを選択してください" in e.value
+                          for e in at_hint.error)
+                  and at_hint.session_state["llm_test_result"]["ok"] is False,
+                  ([e.value for e in at_hint.error], at_hint.session_state.get("llm_test_result"),
+                   [e.value for e in at_hint.exception]))
     except Exception as exc:  # AppTest 미지원 환경
         print("SKIP AppTest:", type(exc).__name__, exc)
 

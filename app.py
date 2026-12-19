@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import html
 
 import pandas as pd
@@ -97,6 +98,10 @@ T: dict[str, dict[str, str]] = {
         "llm_toggle": "LLM 사용",
         "llm_toggle_help": "끄면 API 키를 지우지 않고 바로 규칙 기반 판정으로 전환합니다(설정은 유지).",
         "llm_toggle_off_hint": "⚠ LLM 토글이 꺼져 있어 설정한 제공자·키를 쓰지 않습니다.",
+        "llm_test_btn": "🔌 연결 테스트",
+        "llm_test_ok": "✅ 연결에 성공했습니다 ({provider} / {model})",
+        "llm_test_fail": "❌ 연결 실패: {msg}",
+        "llm_provider_hint": "프로바이더를 선택해 주세요",
         "status_pending": "⚪ 판정 방식: 계산 중…",
         "status_llm": "🟢 판정 방식: LLM ({detail}){suffix}",
         "status_llm_cache_suffix": " · 응답 캐시",
@@ -260,6 +265,10 @@ T: dict[str, dict[str, str]] = {
         "llm_toggle": "LLMを使う",
         "llm_toggle_help": "オフにするとAPIキーを消さずにすぐルールベース判定へ切り替えます（設定は保持）。",
         "llm_toggle_off_hint": "⚠ LLMトグルがオフのため、設定したプロバイダー・キーは使っていません。",
+        "llm_test_btn": "🔌 接続テスト",
+        "llm_test_ok": "✅ 接続に成功しました ({provider} / {model})",
+        "llm_test_fail": "❌ 接続に失敗しました: {msg}",
+        "llm_provider_hint": "プロバイダーを選んでください",
         "status_pending": "⚪ 判定方式: 計算中…",
         "status_llm": "🟢 判定方式: LLM ({detail}){suffix}",
         "status_llm_cache_suffix": " · 応答キャッシュ",
@@ -724,6 +733,34 @@ with st.sidebar:
                       placeholder="gemini-2.5-flash / gpt-4o-mini")
         st.text_input(tr(lang, "llm_base"), key="llm_base",
                       placeholder="https://api.openai.com/v1")
+        # LLM 켬 + 키는 있는데 제공자를 고르지 않았으면 친절한 힌트
+        if llm_enabled and prov_tok == "none" and (SS.get("llm_key") or "").strip():
+            st.info(tr(lang, "llm_provider_hint"))
+        if st.button(tr(lang, "llm_test_btn"), key="llm_test_btn"):
+            _test_provider = prov_tok if prov_tok in ("gemini", "openai") else "none"
+            _test_key = ((SS.get("llm_key") or "").strip()
+                         or (llm_mod.key_from_env(_test_provider) if _test_provider != "none" else ""))
+            _test_model = (SS.get("llm_model") or "").strip()
+            _test_base = (SS.get("llm_base") or "").strip()
+            _tres = llm_mod.test_connection(_test_provider, _test_key,
+                                             model=_test_model, base_url=_test_base,
+                                             lang=lang)
+            SS["llm_test_result"] = {
+                "ok": bool(_tres.get("ok")),
+                "provider": _tres.get("provider") or _test_provider,
+                "model": _tres.get("model") or _test_model,
+                "message": _tres.get("message") or "",
+                "lang": lang,
+                "key_fp": (hashlib.sha256(_test_key.encode("utf-8")).hexdigest()[:8]
+                           if _test_key else ""),
+            }
+        _tres = SS.get("llm_test_result")
+        if isinstance(_tres, dict):
+            if _tres.get("ok"):
+                st.success(tr(lang, "llm_test_ok", provider=_tres.get("provider", ""),
+                              model=_tres.get("model", "")))
+            else:
+                st.error(tr(lang, "llm_test_fail", msg=_tres.get("message", "")))
         prefer_cached = st.checkbox(tr(lang, "llm_prefer_cached"), value=True,
                                     key="llm_prefer_cached",
                                     help=tr(lang, "llm_prefer_help"))
@@ -733,7 +770,9 @@ with st.sidebar:
 
 
 provider = {"none": None, "gemini": "gemini", "openai": "openai"}[prov_tok]
-key = (SS.get("llm_key") or "").strip() or (llm_mod.key_from_env(provider) if provider else "")
+# 제공자가 'none(사용 안 함)'이면 입력칸에 남은 키·환경변수 키를 쓰지 않는다(LLM 호출 안 함).
+key = (((SS.get("llm_key") or "").strip() or llm_mod.key_from_env(provider))
+       if provider else "")
 # 토글이 꺼져 있으면 키를 지우지 않고 이번 실행에서만 LLM 호출을 막는다(설정은 세션에 그대로 남는다)
 llm_enabled = bool(SS.get("llm_enabled", True))
 effective_provider = provider if llm_enabled else None

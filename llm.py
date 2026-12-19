@@ -103,6 +103,102 @@ def call_json(prompt: str, provider: str = "gemini", api_key: str = "",
     return out, meta
 
 
+def _http_error_message(r) -> str:
+    """HTTP 오류 응답 JSON 에서 error.message 를 꺼낸다(없으면 '')."""
+    try:
+        data = r.json()
+    except Exception:
+        return ""
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message") or "")
+        if isinstance(err, str):
+            return err
+        if data.get("message"):
+            return str(data.get("message"))
+    return ""
+
+
+def test_connection(provider: str, api_key: str, model: str = "",
+                    base_url: str = "", timeout: int = 15,
+                    lang: str = "ja") -> dict:
+    """경량 연결 테스트 — 작은 요청 1회로 키·모델·엔드포인트를 확인한다.
+
+    예외를 던지지 않고 항상 {"ok", "provider", "model", "message"} 를 돌려준다.
+    api_key 는 호출부에서 이미 해결한 값(사이드바 입력 또는 key_from_env)을 넘긴다.
+    """
+    provider = (provider or "none").strip().lower()
+    ja = lang != "ko"
+    model = (model or "").strip()
+    api_key = (api_key or "").strip()
+    if provider in ("", "none"):
+        return {"ok": False, "provider": "none", "model": model,
+                "message": "プロバイダーを選択してください" if ja else "제공자를 선택해 주세요"}
+    if not api_key:
+        return {"ok": False, "provider": provider, "model": model,
+                "message": "APIキーが入力されていません" if ja else "API 키가 입력되지 않았습니다"}
+    if provider not in ("gemini", "openai"):
+        return {"ok": False, "provider": provider, "model": model,
+                "message": (f"不明なプロバイダーです: {provider}" if ja
+                            else f"알 수 없는 제공자입니다: {provider}")}
+    if provider == "gemini":
+        model = model or "gemini-2.5-flash"
+    else:
+        model = model or "gpt-4o-mini"
+    try:
+        import requests
+
+        if provider == "gemini":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            body = {
+                "contents": [{"parts": [{"text": "Reply with OK"}]}],
+                "generationConfig": {"maxOutputTokens": 8, "temperature": 0.0},
+            }
+            r = requests.post(url, params={"key": api_key}, json=body, timeout=timeout)
+            if r.status_code != 200:
+                err = _http_error_message(r) or (r.text or "")[:180]
+                return {"ok": False, "provider": provider, "model": model,
+                        "message": f"Gemini HTTP {r.status_code}: {err}"}
+            text = ""
+            try:
+                data = r.json()
+                for cand in data.get("candidates", []):
+                    for part in cand.get("content", {}).get("parts", []):
+                        text += part.get("text", "")
+            except Exception:
+                text = ""
+            return {"ok": True, "provider": provider, "model": model,
+                    "message": text.strip() or "OK"}
+
+        base = (base_url or "https://api.openai.com/v1").rstrip("/")
+        if not base.endswith("/chat/completions"):
+            base = base + "/chat/completions"
+        body = {
+            "model": model,
+            "temperature": 0.0,
+            "max_tokens": 8,
+            "messages": [{"role": "user", "content": "Reply with OK"}],
+        }
+        r = requests.post(base, json=body, timeout=timeout,
+                          headers={"Authorization": f"Bearer {api_key}"})
+        if r.status_code != 200:
+            err = _http_error_message(r) or (r.text or "")[:180]
+            return {"ok": False, "provider": provider, "model": model,
+                    "message": f"OpenAI HTTP {r.status_code}: {err}"}
+        text = ""
+        try:
+            data = r.json()
+            text = data["choices"][0]["message"]["content"]
+        except Exception:
+            text = ""
+        return {"ok": True, "provider": provider, "model": model,
+                "message": str(text or "").strip() or "OK"}
+    except Exception as exc:
+        return {"ok": False, "provider": provider, "model": model,
+                "message": f"{type(exc).__name__}: {exc}"}
+
+
 def key_from_env(provider: str) -> str:
     if provider == "gemini":
         return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
