@@ -777,8 +777,12 @@ PROMPT_V2 = """너는 주가 변동 요인을 정리하는 리서처다. 아래 
 5. 날짜는 [분석 구간] 안의 것만 쓴다. 구간 밖 사건을 원인으로 쓰지 마라.
 6. 확실하지 않으면 caveat 에 적는다. 모르면 "없음"이라고 쓴다. 추측으로 채우지 마라.
 7. 매수·매도 추천, 목표주가, 예측은 쓰지 않는다.
+8. 각 카드에는 link_reason 을 1~2문장으로 쓴다 — 인용한 근거가 어떤 경로·논리로 그날의 값動き와
+   관련될 수 있는지(예: '공시 내용 → 실적 기대 변화 → 주가 반영'). 근거에 없는 사실·수치·날짜·
+   인과를 단정하지 말고, '가능성이 있다' 수준의 경로 설명만 쓴다. 경로를 지지하는 근거가 없으면
+   빈 문자열로 둔다.
 
-[출력 언어] 한국어 (ko) — claim·caveat·unverified_hypotheses·abstain_reason 을 한국어로 쓰고,
+[출력 언어] 한국어 (ko) — claim·caveat·link_reason·unverified_hypotheses·abstain_reason 을 한국어로 쓰고,
 label 은 위 4번의 내부값(한국어)을 그대로 쓴다.
 
 [분석 구간] {start} ~ {end}  최대 변동일 ({focus_day})
@@ -790,7 +794,7 @@ label 은 위 4번의 내부값(한국어)을 그대로 쓴다.
 {evidence}
 
 아래 JSON 만 출력:
-{{"high":[{{"claim":"","evidence_ids":[],"label":"해석","caveat":null,"confidence":0.0}}],
+{{"high":[{{"claim":"","evidence_ids":[],"label":"해석","caveat":null,"confidence":0.0,"link_reason":""}}],
  "mid":[], "low":[],
  "unverified_hypotheses":[""],
  "abstain_reason": null}}
@@ -809,8 +813,12 @@ PROMPT_V2_JA = """あなたは株価変動の要因を整理するリサーチ�
 5. 日付は [分析期間] の中のものだけを使い、YYYY-MM-DD 形式で書く。期間外の出来事を原因にするな。
 6. 確かでなければ caveat に書く。わからなければ「なし」と書く。推測で埋めるな。
 7. 売買の推奨、目標株価、予測は書くな。
+8. 各カードには link_reason を1〜2文で書け — 引用した根拠がどの経路・論理でその日の値動きと
+   関連し得るか（例：「開示内容 → 業績期待の変化 → 株価への反映」）。根拠にない事実・数値・日付・
+   因果を断定せず、「可能性がある」水準の経路説明だけを書け。経路を支える根拠がなければ
+   空文字列にしろ。
 
-[出力言語] 日本語 (ja) — claim·caveat·unverified_hypotheses·abstain_reason は自然な日本語で書く。
+[出力言語] 日本語 (ja) — claim·caveat·link_reason·unverified_hypotheses·abstain_reason は自然な日本語で書く。
 label だけは上記 4 番の内部値（韓国語）をそのまま使う。
 
 [分析期間] {start} ~ {end}  最大変動日 ({focus_day})
@@ -822,7 +830,7 @@ label だけは上記 4 番の内部値（韓国語）をそのまま使う。
 {evidence}
 
 次の JSON だけを出力:
-{{"high":[{{"claim":"","evidence_ids":[],"label":"해석","caveat":null,"confidence":0.0}}],
+{{"high":[{{"claim":"","evidence_ids":[],"label":"해석","caveat":null,"confidence":0.0,"link_reason":""}}],
  "mid":[], "low":[],
  "unverified_hypotheses":[""],
  "abstain_reason": null}}
@@ -853,6 +861,27 @@ def build_prompt(a: Analysis, lang: str = "ko") -> str:
 
 
 # ================================================================ 규칙 기반 답변(LLM 없이)
+def _decomp_link_reason(a: "Analysis", lang: str = "ko") -> str:
+    """상대분해(M1) 카드용 관련 포인트 — 가장 큰 몫의 요인이 어떤 경로로 값움직임을 설명하는지."""
+    ja = lang == "ja"
+    share = (a.decomp or {}).get("day_share") or {}
+    if not share:
+        return ""
+    top = max(("mkt", "sec", "specific"), key=lambda k: share.get(k, 0.0))
+    pct = share.get(top, 0.0) * 100
+    if top == "specific":
+        return (f"市場・業種の共通要因を除いた後に残る企業固有の寄与が全体の {pct:.0f}% で最も大きいです。市場・業種全体の流れよりも、この企業に固有の材料が当日の変動を説明する主な経路だという意味です。"
+                if ja else
+                f"시장·업종 공통 요인을 빼고 남은 기업고유 몫이 전체의 {pct:.0f}%로 가장 큽니다. 시장·업종 전체의 흐름보다 이 기업에만 작용한 재료가 당일 변동을 설명하는 주 경로라는 뜻입니다.")
+    if top == "sec":
+        return (f"業種要因の寄与が全体の {pct:.0f}% で最も大きく、同じ業種全体がそろって動いた流れが当日の変動を説明する主な経路です。"
+                if ja else
+                f"업종 요인 기여가 전체의 {pct:.0f}%로 가장 커서, 업종 전체가 함께 움직인 흐름이 당일 변동을 설명하는 주 경로입니다.")
+    return (f"市場要因の寄与が全体の {pct:.0f}% で最も大きく、個別材料よりも市場全体の流れが当日の変動を説明する主な経路です。"
+            if ja else
+            f"시장 요인 기여가 전체의 {pct:.0f}%로 가장 커서, 개별 재료보다 시장 전체의 흐름이 당일 변동을 설명하는 주 경로입니다.")
+
+
 def rules_answer(a: Analysis, lang: str = "ko") -> dict:
     """LLM 없이, 근거만으로 카드를 만든다. 문장은 인용 위주(사실)와 해석을 구분."""
     ja = lang == "ja"
@@ -875,6 +904,10 @@ def rules_answer(a: Analysis, lang: str = "ko") -> dict:
                          else f"변동일과 {off}일 차이 — 시점 일치 여부는 단정하지 않습니다."))
                        if off else None),
             "confidence": 0.8 if off <= 1 else 0.5,
+            "link_reason": (
+                "開示された事実が業績・見通し・規制などの企業ファンダメンタルズ指標を変え、その再評価が株価に反映される経路です。変動日との日付の差が要確認ポイントです。"
+                if ja else
+                "공시된 사실이 실적·전망·규제 같은 기업 펀더멘털 지표를 바꾸고, 그 재평가가 주가에 반영되는 경로입니다. 변동일과의 날짜 차이가 핵심 점검 포인트입니다."),
         })
         used.add(e["id"])
 
@@ -886,6 +919,10 @@ def rules_answer(a: Analysis, lang: str = "ko") -> dict:
             "claim": head + " / ".join(
                 f"{e.get('publisher','')} — {ev_field(e, 'title', lang)}" for e in same_day[:3]),
             "evidence_ids": ids, "label": LABEL_FACT, "caveat": None, "confidence": 0.6,
+            "link_reason": (
+                "変動日当日の報道が出来事を市場に伝え、投資家がその内容を価格に反映する経路です。複数媒体が同じ日に同じ出来事を扱ったかが信頼度の要です。"
+                if ja else
+                "변동일 당일 보도가 해당 사건을 시장에 전달하고, 투자자들이 그 내용을 가격에 반영하는 경로입니다. 여러 매체가 같은 날 같은 사건을 다뤘는지가 신뢰도의 핵심입니다."),
         })
         used.update(ids)
     near = [e for e in news if e["date"] != focus
@@ -896,6 +933,10 @@ def rules_answer(a: Analysis, lang: str = "ko") -> dict:
         answer["mid"].append({
             "claim": head + " / ".join(f"{e['date']} {ev_field(e, 'title', lang)}" for e in near[:3]),
             "evidence_ids": ids, "label": LABEL_FACT, "caveat": None, "confidence": 0.45,
+            "link_reason": (
+                "変動日近くの報道が出来事の背景・前兆として働き、変動日当日の売買判断につながった可能性のある経路です。"
+                if ja else
+                "변동일과 가까운 날의 보도가 사건의 배경이나 전조로 작용해, 변동일 당일의 매매 판단으로 이어졌을 수 있는 경로입니다."),
         })
         used.update(ids)
 
@@ -917,6 +958,7 @@ def rules_answer(a: Analysis, lang: str = "ko") -> dict:
             "claim": claim,
             "evidence_ids": ["M1"], "label": LABEL_FACT,
             "caveat": None, "confidence": 0.7,
+            "link_reason": _decomp_link_reason(a, lang),
         })
         used.add("M1")
 
@@ -1164,7 +1206,28 @@ def validate_answer(answer: dict, a: Analysis, url_check: dict[str, str] | None 
                 blocked = [i for i in ids if url_check.get(by[i].get("url", "")) == "blocked"]
                 if blocked and not dead:
                     warn.append((f"リンク確認不可（ブロック/拒否） {blocked}" if ja
-                                 else f"링크 확인 불가(차단/거부) {blocked}"))
+                                 else f"リンク 확인 불가(차단/거부) {blocked}"))
+
+            # (6) 관련 포인트(link_reason) — claim 과 같은 규칙을 조용히 적용한다.
+            #     구간 밖 날짜·근거 본문에 없는 수치는 표시하지 않는다(카드 자체는 버리지 않음).
+            lr_raw = str(item.get("link_reason") or "").strip()
+            lr_out = None
+            if lr_raw:
+                lr_hard, _lr_near = check_dates(lr_raw, start, end, year)
+                calc = by.get("M1")
+                lr_corpus = corpus + (" " + f"{calc.get('title','')} {calc.get('snippet','')}" if calc else "")
+                lr_missing = check_numbers(lr_raw, lr_corpus)
+                if lr_hard:
+                    warn.append((f"関連ポイントに期間外の日付 {lr_hard} → 表示省略" if ja
+                                 else f"관련 포인트에 구간 밖 날짜 {lr_hard} → 표시 생략"))
+                elif lr_missing:
+                    warn.append((f"関連ポイントに根拠本文にない数値 {lr_missing[:4]} → 表示省略" if ja
+                                 else f"관련 포인트에 근거 본문에 없는 수치 {lr_missing[:4]} → 표시 생략"))
+                else:
+                    lr_out = lr_raw
+                    lr_conf = check_type_confusion(lr_raw, ids, by, lang=lang)
+                    if lr_conf:
+                        warn.append(lr_conf)
 
             rule = tier_of_ids(ids, a.items, a.focus_day)
             final = tier if TIER_ORDER[tier] <= TIER_ORDER[rule] else rule
@@ -1174,6 +1237,7 @@ def validate_answer(answer: dict, a: Analysis, url_check: dict[str, str] | None 
             out = {
                 "claim": claim, "evidence_ids": ids, "label": label,
                 "caveat": item.get("caveat"), "confidence": item.get("confidence"),
+                "link_reason": lr_out,
                 "tier": final, "llm_tier": tier, "rule_tier": rule,
                 "type": dominant_type(ids, a.items), "warnings": warn,
             }
@@ -1657,6 +1721,293 @@ def fact_cards(a: Analysis, limit: int = 5, lang: str = "ko") -> list[dict]:
         if e["type"] == "market" and e.get("origin") == "local":
             out.append({"text": ev_field(e, "snippet", lang), "ids": [e["id"]]})
     return out[:limit]
+
+
+# ================================================================ 기간 흐름 (차트 사실 × 근거 날짜)
+def period_flow(a: Analysis, lang: str = "ko") -> dict:
+    """기간 전체의 흐름(최대 변동일 전 → 당일 → 이후)을 차트 사실과 수집 근거의 날짜로만 엮는다.
+
+    - 가격·거래량·갭·상대분해는 로컬 계산값(analysis)만 사용한다(추측 없음).
+    - 근거가 없는 날의 움직임은 '기록된 공시/보도 없음'이라고 정직하게 쓰고, 인과는 단정하지 않는다.
+    - 반환값의 sections[].lines 와 timeline 은 그대로 화면에 그릴 수 있는 문장·행으로 만든다(ko/ja).
+    """
+    ja = lang == "ja"
+    df = a.prices
+    sub = df.loc[a.start:a.end]
+    if len(sub) < 2:
+        return {"start": a.start, "end": a.end, "focus_day": a.focus_day,
+                "summary": "", "sections": [], "timeline": []}
+
+    dates = [d.strftime("%Y-%m-%d") for d in sub.index]
+    stats = a.stats or {}
+    big_day = ((a.decomp or {}).get("day") or {}).get("date") or stats.get("big_day") or a.focus_day
+    if big_day not in dates:
+        big_day = dates[-1]
+    bi = dates.index(big_day)
+    win_ret = float(stats.get("window_return", 0.0))
+    big_ret = float(stats.get("big_ret", 0.0))
+
+    rets = sub["ret"].astype(float)
+    vol20 = df["Volume"].rolling(20).mean().reindex(sub.index)
+    prev_close_s = df["Close"].shift(1).reindex(sub.index)
+    vr = sub["Volume"] / vol20
+    gap = (sub["Open"] / prev_close_s - 1) * 100
+    prior = df.loc[df.index < sub.index[0], "Close"]
+    base_close = float(prior.iloc[-1]) if len(prior) else float(sub["Close"].iloc[0])
+    prev_big_close = float(sub["Close"].iloc[bi - 1]) if bi > 0 else None
+
+    ev_by_date: dict[str, list[dict]] = {}
+    for e in a.items:
+        if e.get("origin") == "local":
+            continue
+        ev_by_date.setdefault(str(e.get("date") or ""), []).append(e)
+
+    def rel_note(d: str) -> str:
+        """근거 날짜와 최대 변동일의 시간 관계(사실만)."""
+        d = (d or "")[:10]
+        if not d:
+            return ""
+        if d == big_day:
+            return "最大変動日当日" if ja else "최대 변동일 당일"
+        if d not in dates:
+            nxt = next((x for x in dates if x >= d), None)
+            if nxt == big_day:
+                return "休場日 — 翌営業日が最大変動日" if ja else "휴장일 — 다음 거래일이 최대 변동일"
+            if nxt:
+                return (f"休場日 — 翌営業日 {nxt}" if ja else f"휴장일 — 다음 거래일 {nxt}")
+            return "休場日" if ja else "휴장일"
+        if d < big_day:
+            n = bi - dates.index(d)
+            if n == 1:
+                return "最大変動日の前営業日" if ja else "최대 변동일 전 거래일"
+            return (f"最大変動日の {n}営業日前" if ja else f"최대 변동일 {n}거래일 전")
+        n = dates.index(d) - bi
+        if n == 1:
+            return "最大変動日の翌営業日" if ja else "최대 변동일 다음 거래일"
+        return (f"最大変動日の {n}営業日後" if ja else f"최대 변동일 {n}거래일 후")
+
+    def ev_line(e: dict, note: str = "") -> str:
+        tl = type_label(e["type"], lang)
+        pub = ev_field(e, "publisher", lang)
+        title = ev_field(e, "title", lang)
+        txt = f"{e['id']} · {e.get('date','')} · {tl}" + (f" · {pub}" if pub else "") + f" — {title}"
+        if note:
+            txt += (f"（{note}）" if ja else f" ({note})")
+        if (e.get("url") or "").startswith("http"):
+            return f"- [{txt}]({e['url']})"
+        return f"- {txt}"
+
+    def day_desc(row: dict) -> str:
+        extras = []
+        if row.get("gap") is not None and abs(row["gap"]) >= 1:
+            extras.append((f"ギャップ {row['gap']:+.2f}%" if ja else f"갭 {row['gap']:+.2f}%"))
+        if row.get("vol_ratio") is not None and row["vol_ratio"] >= 2:
+            extras.append((f"出来高 20日平均の {row['vol_ratio']:.2f}倍" if ja
+                           else f"거래량 20일 평균의 {row['vol_ratio']:.2f}배"))
+        base = f"{row['date']} {row['ret']:+.2f}%"
+        return base + (" · " + " · ".join(extras) if extras else "")
+
+    def pick_notable(rows: list[dict], k: int = 4) -> list[dict]:
+        if not rows:
+            return []
+        def pr(row):
+            strong = (abs(row["ret"]) >= 5 or (row.get("vol_ratio") or 0) >= 2
+                      or abs(row.get("gap") or 0) >= 3)
+            return (0 if strong else 1, -abs(row["ret"]))
+        return sorted(sorted(rows, key=pr)[:k], key=lambda x: x["date"])
+
+    day_rows: list[dict] = []
+    for i, d in enumerate(dates):
+        r = float(rets.iloc[i])
+        v = vr.iloc[i]
+        g = gap.iloc[i]
+        evs = [ev_line(e, rel_note(e.get("date", ""))) for e in ev_by_date.get(d, [])]
+        day_rows.append({
+            "date": d, "close": round(float(sub["Close"].iloc[i]), 2), "ret": round(r, 2),
+            "vol_ratio": round(float(v), 2) if pd.notna(v) else None,
+            "gap": round(float(g), 2) if pd.notna(g) else None,
+            "evidence_ids": [e["id"] for e in ev_by_date.get(d, [])],
+            "evidence": evs,
+            "phase": "before" if d < big_day else ("on" if d == big_day else "after"),
+        })
+
+    before_rows = [x for x in day_rows if x["phase"] == "before"]
+    on_row = next((x for x in day_rows if x["phase"] == "on"), None)
+    after_rows = [x for x in day_rows if x["phase"] == "after"]
+
+    before_ev = sorted([e for d_, lst in ev_by_date.items() if d_ and d_ < big_day for e in lst],
+                       key=lambda e: (e.get("date", ""), e.get("id", "")))
+    after_ev = sorted([e for d_, lst in ev_by_date.items() if d_ and d_ > big_day for e in lst],
+                      key=lambda e: (e.get("date", ""), e.get("id", "")))
+
+    # ① 최대 변동일 전
+    before_lines: list[str] = []
+    before_ret = 0.0
+    if before_rows:
+        before_ret = (before_rows[-1]["close"] / base_close - 1) * 100
+        last_before = before_rows[-1]["date"]
+        if ja:
+            before_lines.append(
+                f"期間開始（{a.start}）の前日終値を基準に、最大変動日の前営業日（{last_before}）まで "
+                f"{len(before_rows)}営業日で {before_ret:+.2f}% 動きました。")
+        else:
+            before_lines.append(
+                f"구간 시작({a.start}) 전일 종가 기준으로 최대 변동일 전 거래일({last_before})까지 "
+                f"{len(before_rows)}거래일 동안 {before_ret:+.2f}% 움직였습니다.")
+        nb = pick_notable(before_rows)
+        if nb:
+            before_lines.append(("目立った日: " if ja else "눈에 띄는 날: ")
+                                + " / ".join(day_desc(x) for x in nb))
+    else:
+        before_lines.append("最大変動日が期間の最初の営業日なので、それ以前の動きはこの期間にありません。" if ja
+                            else "최대 변동일이 구간의 첫 거래일이라 그 이전 움직임은 이 구간에 없습니다.")
+    if before_ev:
+        before_lines.append("この期間に収集された資料:" if ja else "이 기간에 수집된 자료:")
+        before_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in before_ev)
+    else:
+        before_lines.append("この期間には収集された開示・報道がありません（チャート上の価格・出来高の事実のみ）。" if ja
+                            else "이 기간에는 수집된 공시·보도가 없습니다(차트상 가격·거래량 사실만).")
+
+    # ② 최대 변동일
+    on_lines: list[str] = []
+    d = (a.decomp or {}).get("day") or {}
+    sh = (a.decomp or {}).get("day_share") or {}
+    if on_row:
+        parts = []
+        if on_row.get("gap") is not None:
+            parts.append(f"寄り付きギャップ {on_row['gap']:+.2f}%" if ja else f"시가 갭 {on_row['gap']:+.2f}%")
+        if on_row.get("vol_ratio") is not None:
+            parts.append((f"出来高は20日平均の {on_row['vol_ratio']:.2f}倍" if ja
+                          else f"거래량은 20일 평균의 {on_row['vol_ratio']:.2f}배"))
+        if ja:
+            on_lines.append(f"最大変動日 {big_day}: 終値 {on_row['close']:.2f}、前日比 {on_row['ret']:+.2f}%。"
+                            + "、".join(parts) + ("。" if parts else ""))
+        else:
+            on_lines.append(f"최대 변동일 {big_day}: 종가 {on_row['close']:.2f}, 전일 대비 {on_row['ret']:+.2f}%. "
+                            + ", ".join(parts) + ("." if parts else ""))
+        mparts = []
+        if stats.get("bench_big_ret") is not None:
+            mparts.append(f"{a.market_ticker} {stats['bench_big_ret']:+.2f}%")
+        if stats.get("sector_big_ret") is not None and a.sector_ticker:
+            mparts.append((f"業種プロキシ {a.sector_ticker} " if ja else f"업종 프록시 {a.sector_ticker} ")
+                          + f"{stats['sector_big_ret']:+.2f}%")
+        if mparts:
+            on_lines.append(("同じ日の市場: " if ja else "같은 날 시장: ") + " · ".join(mparts))
+    if d and sh:
+        top = max(("mkt", "sec", "specific"), key=lambda k: sh.get(k, 0.0))
+        top_label = {"mkt": "市場" if ja else "시장", "sec": "業種" if ja else "업종",
+                     "specific": "企業固有" if ja else "기업고유"}[top]
+        if ja:
+            on_lines.append(
+                f"相対分解: 市場 {d['mkt']:+.1f}pt（{sh.get('mkt', 0) * 100:.0f}%） · "
+                f"業種 {d['sec']:+.1f}pt（{sh.get('sec', 0) * 100:.0f}%） · "
+                f"企業固有 {d['specific']:+.1f}pt（{sh.get('specific', 0) * 100:.0f}%）— 最も大きい部分は{top_label}。")
+        else:
+            on_lines.append(
+                f"상대분해: 시장 {d['mkt']:+.1f}pt({sh.get('mkt', 0) * 100:.0f}%) · "
+                f"업종 {d['sec']:+.1f}pt({sh.get('sec', 0) * 100:.0f}%) · "
+                f"기업고유 {d['specific']:+.1f}pt({sh.get('specific', 0) * 100:.0f}%) — 가장 큰 몫은 {top_label}.")
+    on_ev = sorted(ev_by_date.get(big_day, []), key=lambda e: e.get("id", ""))
+    if on_ev:
+        on_lines.append("この日の資料:" if ja else "당일 자료:")
+        on_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in on_ev)
+    else:
+        on_lines.append("最大変動日当日に収集された開示・報道はありません（チャート上の価格・出来高と相対分解の計算値のみ）。" if ja
+                        else "최대 변동일 당일에 수집된 공시·보도가 없습니다(차트상 가격·거래량과 상대분해 계산값만).")
+
+    # ③ 최대 변동일 후
+    after_lines: list[str] = []
+    after_ret = 0.0
+    if after_rows:
+        big_close = on_row["close"] if on_row else float(sub["Close"].iloc[bi])
+        last_row = after_rows[-1]
+        after_ret = (last_row["close"] / big_close - 1) * 100
+        first = after_rows[0]
+        if ja:
+            after_lines.append(
+                f"翌営業日 {day_desc(first)}。最大変動日終値（{big_close:.2f}）から期間最終日（{last_row['date']}）"
+                f"終値 {last_row['close']:.2f} まで {after_ret:+.2f}% です。")
+        else:
+            after_lines.append(
+                f"다음 거래일 {day_desc(first)}. 최대 변동일 종가({big_close:.2f})에서 구간 마지막 날"
+                f"({last_row['date']}) 종가 {last_row['close']:.2f}까지 {after_ret:+.2f}%입니다.")
+        up = sum(1 for x in after_rows if x["ret"] > 0)
+        down = sum(1 for x in after_rows if x["ret"] < 0)
+        hi = max(after_rows, key=lambda x: x["close"])
+        lo = min(after_rows, key=lambda x: x["close"])
+        if ja:
+            after_lines.append(
+                f"以降 {len(after_rows)}営業日: 上昇 {up}日・下落 {down}日、最高終値 {hi['close']:.2f}（{hi['date']}）、"
+                f"最低終値 {lo['close']:.2f}（{lo['date']}）。")
+        else:
+            after_lines.append(
+                f"이후 {len(after_rows)}거래일: 상승 {up}일·하락 {down}일, 최고 종가 {hi['close']:.2f}({hi['date']}), "
+                f"최저 종가 {lo['close']:.2f}({lo['date']}).")
+        nb = pick_notable(after_rows)
+        if nb:
+            after_lines.append(("目立った日: " if ja else "눈에 띄는 날: ")
+                               + " / ".join(day_desc(x) for x in nb))
+        if prev_big_close:
+            vs_prev = (last_row["close"] / prev_big_close - 1) * 100
+            if big_ret >= 0:
+                below = sum(1 for x in after_rows if x["close"] < prev_big_close)
+                if ja:
+                    after_lines.append(
+                        f"最大変動日前日の終値（{prev_big_close:.2f}）と比べて最終日は {vs_prev:+.2f}%、"
+                        f"その後の {len(after_rows)}営業日のうち前日終値を下回った日は {below}日です。")
+                else:
+                    after_lines.append(
+                        f"최대 변동일 전일 종가({prev_big_close:.2f}) 대비 마지막 날은 {vs_prev:+.2f}%이고, "
+                        f"이후 {len(after_rows)}거래일 중 전일 종가를 밑돌았던 날은 {below}일입니다.")
+            else:
+                rec = next((x for x in after_rows if x["close"] >= prev_big_close), None)
+                if ja:
+                    if rec:
+                        after_lines.append(f"最大変動日前日の終値（{prev_big_close:.2f}）は {rec['date']} に回復しました"
+                                           f"（最終日基準 {vs_prev:+.2f}%）。")
+                    else:
+                        after_lines.append(f"最大変動日前日の終値（{prev_big_close:.2f}）は期間内に回復せず、"
+                                           f"最終日は {vs_prev:+.2f}% の水準です。")
+                else:
+                    if rec:
+                        after_lines.append(f"최대 변동일 전일 종가({prev_big_close:.2f})는 {rec['date']}에 회복했습니다"
+                                           f"(마지막 날 기준 {vs_prev:+.2f}%).")
+                    else:
+                        after_lines.append(f"최대 변동일 전일 종가({prev_big_close:.2f})는 구간 안에 회복하지 못했고, "
+                                           f"마지막 날은 그보다 {vs_prev:+.2f}% 수준입니다.")
+    else:
+        after_lines.append("最大変動日が期間の最後の営業日なので、その後の動きはこの期間にありません。" if ja
+                           else "최대 변동일이 구간의 마지막 거래일이라 이후 움직임은 이 구간에 없습니다.")
+    if after_ev:
+        after_lines.append("この期間に収集された資料:" if ja else "이 기간에 수집된 자료:")
+        after_lines.extend(ev_line(e, rel_note(e.get("date", ""))) for e in after_ev)
+    else:
+        after_lines.append("最大変動日以降は収集された開示・報道がありません（チャート上の価格・出来高の事実のみ）。" if ja
+                           else "최대 변동일 이후에는 수집된 공시·보도가 없습니다(차트상 가격·거래량 사실만).")
+
+    if ja:
+        summary = (f"概要: 最大変動日の前 {before_ret:+.2f}% → 最大変動日 {big_ret:+.2f}% → "
+                   f"その後 {after_ret:+.2f}% ・ 期間全体 {win_ret:+.2f}%")
+        headings = ["① 最大変動日の前 — 当日までの動き",
+                    f"② 最大変動日 ({big_day}) — 当日の状況",
+                    "③ 最大変動日の後 — その後の動き"]
+    else:
+        summary = (f"요약: 최대 변동일 전 {before_ret:+.2f}% → 최대 변동일 {big_ret:+.2f}% → "
+                   f"이후 {after_ret:+.2f}% · 구간 전체 {win_ret:+.2f}%")
+        headings = ["① 최대 변동일 전 — 변동일까지의 움직임",
+                    f"② 최대 변동일 ({big_day}) — 당일 상황",
+                    "③ 최대 변동일 후 — 이후의 움직임"]
+    sections = [
+        {"key": "before", "heading": headings[0], "lines": before_lines, "n_days": len(before_rows)},
+        {"key": "on", "heading": headings[1], "lines": on_lines, "n_days": 1},
+        {"key": "after", "heading": headings[2], "lines": after_lines, "n_days": len(after_rows)},
+    ]
+    return {
+        "start": a.start, "end": a.end, "focus_day": big_day,
+        "big_ret": round(big_ret, 2), "before_return": round(before_ret, 2),
+        "after_return": round(after_ret, 2), "window_return": round(win_ret, 2),
+        "summary": summary, "sections": sections, "timeline": day_rows,
+    }
 
 
 def load_cases() -> dict[str, Path]:

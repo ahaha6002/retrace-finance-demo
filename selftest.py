@@ -461,7 +461,8 @@ class _StubState:
 _app_ns = {"dt": _dt, "core": core, "st": _StubState()}
 _keep = [n for n in _app_tree.body
          if (isinstance(n, _ast.Assign)
-             and any(getattr(t, "id", "") in ("PRESET_KEYS", "LLM_PROVIDER_KEYS") for t in n.targets))
+             and any(getattr(t, "id", "") in ("PRESET_KEYS", "LLM_PROVIDER_KEYS",
+                                                "QUICK_RANGE_DAYS", "DEFAULT_CUSTOM_DAYS") for t in n.targets))
          or (isinstance(n, _ast.FunctionDef)
              and n.name in ("normalize_preset_sel", "normalize_data_mode", "as_date",
                             "snap_range", "init_state"))]
@@ -510,15 +511,15 @@ check("data_mode 옛 라벨 정규화: 데모→demo, 라이브→live",
       _init_ss(data_mode="데모 (캐시·오프라인)")["data_mode"] == "demo"
       and _init_ss(data_mode="라이브 수집")["data_mode"] == "live")
 _ss_sw = _init_ss(preset_sel="custom", _preset_synced="NVDA_2025-01")
-check("프리셋→custom 전환 시 win0=today-30, win1=today",
-      _ss_sw.get("win0") == _today_u - _dt.timedelta(days=30)
+check("프리셋→custom 전환 시 win0=today-90(3개월), win1=today",
+      _ss_sw.get("win0") == _today_u - _dt.timedelta(days=90)
       and _ss_sw.get("win1") == _today_u
       and _ss_sw.get("_preset_synced") == "custom"
       and "slider_win" not in _ss_sw,
       (_ss_sw.get("win0"), _ss_sw.get("win1")))
 _ss_sw2 = _init_ss(preset_sel="custom", _preset_synced="TSLA_2024-10")
-check("다른 프리셋(TSLA)→custom 전환도 최근 1개월(~오늘)",
-      _ss_sw2.get("win0") == _today_u - _dt.timedelta(days=30)
+check("다른 프리셋(TSLA)→custom 전환도 최근 3개월(~오늘)",
+      _ss_sw2.get("win0") == _today_u - _dt.timedelta(days=90)
       and _ss_sw2.get("win1") == _today_u,
       (_ss_sw2.get("win0"), _ss_sw2.get("win1")))
 _ss_rest = _init_ss(preset_sel="custom", _preset_synced="custom",
@@ -546,13 +547,125 @@ check("snap_range: 옵션 안의 날짜는 그대로",
       == (_dt.date(2025, 1, 13), _dt.date(2025, 2, 7)))
 check("data_mode 라디오: 선택지 ['live','demo'], index=0, key='data_mode'",
       'tr(lang, "mode_label"), ["live", "demo"], index=0, key="data_mode"' in app_src)
-check("T 에 최근 1/3개월 버튼 문구(한·일)와 대표 종목 캡션·SPY 라벨 존재",
-      all(s in app_src for s in ("📅 최근 1개월 (~오늘)", "📅 최근 3개월 (~오늘)",
-                                 "📅 直近1ヶ月（〜今日）", "📅 直近3ヶ月（〜今日）",
+check("T 에 1/3/6개월·1/2년 버튼 문구(한·일)와 대표 종목 캡션·SPY 라벨 존재",
+      all(s in app_src for s in ("📅 1개월", "📅 3개월", "📅 6개월", "📅 1년", "📅 2년",
+                                 "📅 1ヶ月", "📅 3ヶ月", "📅 6ヶ月", "📅 1年", "📅 2年",
                                  "quick_tickers_caption", "SPY (S&P 500)")))
+check("빠른 기간 5종: 30/90/180/365/730일 · custom 초기값 90일",
+      _app_ns["QUICK_RANGE_DAYS"] == (("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365), ("2y", 730))
+      and _app_ns["DEFAULT_CUSTOM_DAYS"] == 90,
+      (_app_ns.get("QUICK_RANGE_DAYS"), _app_ns.get("DEFAULT_CUSTOM_DAYS")))
 check("대표 종목 목록에 SPY·NVDA·AAPL·TSLA·MSFT·AMD·META·GOOGL·AMZN 포함",
       all(f'"{s}"' in app_src.split("QUICK_TICKERS = [")[1].split("]")[0]
           for s in ("SPY", "NVDA", "AAPL", "TSLA", "MSFT", "AMD", "META", "GOOGL", "AMZN")))
+
+# ---------------------------------------------------------------- 11.8 관련 포인트 · 기간 흐름
+section("11.8 인과의 연결 포인트(link_reason) · 기간의 흐름(period_flow)")
+
+def _all_cards(res: dict) -> list[dict]:
+    return [c for t in ("high", "mid", "low") for c in res["answer"][t]]
+
+r_nv_lr = core.run_judgement(nv, allow_network=False)
+r_nv_lr_ja = core.run_judgement(nv, allow_network=False, lang="ja")
+r_ts_lr = core.run_judgement(ts, allow_network=False)
+r_ts_lr_ja = core.run_judgement(ts, allow_network=False, lang="ja")
+for _lbl, _res in (("NVDA ko", r_nv_lr), ("NVDA ja", r_nv_lr_ja),
+                   ("TSLA ko", r_ts_lr), ("TSLA ja", r_ts_lr_ja)):
+    check(f"{_lbl} 모든 원인 카드에 link_reason 존재",
+          all(c.get("link_reason") for c in _all_cards(_res)),
+          [(c["claim"][:20], c.get("link_reason")) for c in _all_cards(_res)])
+check("NVDA ko 카드 link_reason 이 근거→경로를 설명(DeepSeek)",
+      any("DeepSeek" in (c.get("link_reason") or "") for c in r_nv_lr["answer"]["high"]))
+check("NVDA ja 카드 link_reason 이 일본어(経路)",
+      any("経路" in (c.get("link_reason") or "") for c in r_nv_lr_ja["answer"]["mid"]))
+check("TSLA ja 카드 link_reason 이 일본어(第3四半期決算)",
+      any("第3四半期決算" in (c.get("link_reason") or "") for c in r_ts_lr_ja["answer"]["high"]))
+check("link_reason 있는데도 검증 경고 0건 유지(ko/ja)",
+      r_nv_lr["n_warnings"] == 0 and r_nv_lr_ja["n_warnings"] == 0
+      and r_ts_lr["n_warnings"] == 0 and r_ts_lr_ja["n_warnings"] == 0)
+
+r_amd_lr = core.run_judgement(amd, allow_network=False)
+r_amd_lr_ja = core.run_judgement(amd, allow_network=False, lang="ja")
+check("규칙 답변(AMD ko) 모든 카드에 link_reason",
+      all(c.get("link_reason") for c in _all_cards(r_amd_lr)),
+      [(c["claim"][:20], c.get("link_reason")) for c in _all_cards(r_amd_lr)])
+check("규칙 답변(AMD ja) 모든 카드에 일본어 link_reason · 경고 0",
+      all(c.get("link_reason") for c in _all_cards(r_amd_lr_ja)) and r_amd_lr_ja["n_warnings"] == 0,
+      (r_amd_lr_ja["warnings"], [(c["claim"][:20], c.get("link_reason")) for c in _all_cards(r_amd_lr_ja)]))
+check("규칙 답변 link_reason 에 상대분해(M1) 경로 포함",
+      any("시장 요인" in (c.get("link_reason") or "") for c in r_amd_lr["answer"]["low"]))
+
+_bad_lr = json.loads(json.dumps(nv.preset["answer_cached"], ensure_ascii=False))
+_bad_lr["high"][0]["link_reason"] = "근거에 없는 99.99% 상승이 원인이라는 경로입니다."
+v_bad_lr = core.validate_answer(_bad_lr, nv)
+_bad_card = v_bad_lr["answer"]["high"][0]
+check("link_reason 에 근거 없는 수치 → 카드는 유지, link_reason 은 표시 생략 + 경고",
+      _bad_card["link_reason"] is None and any("관련 포인트" in w and "수치" in w for w in v_bad_lr["warnings"]),
+      (_bad_card.get("link_reason"), v_bad_lr["warnings"]))
+_bad_date = json.loads(json.dumps(nv.preset["answer_cached"], ensure_ascii=False))
+_bad_date["high"][0]["link_reason"] = "2030-05-01에 있었던 사건이 경로입니다."
+v_bad_date = core.validate_answer(_bad_date, nv)
+check("link_reason 에 구간 밖 날짜 → 표시 생략 + 경고",
+      v_bad_date["answer"]["high"][0]["link_reason"] is None
+      and any("관련 포인트" in w and "구간 밖 날짜" in w for w in v_bad_date["warnings"]),
+      v_bad_date["warnings"])
+check("ko/ja 프롬프트 모두 link_reason 필드와 규칙 포함",
+      "link_reason" in p_ko and "link_reason" in p_ja
+      and "경로" in p_ko and "経路" in p_ja)
+
+fl_nv = core.period_flow(nv, lang="ko")
+fl_nv_ja = core.period_flow(nv, lang="ja")
+fl_ts = core.period_flow(ts, lang="ko")
+fl_amd = core.period_flow(amd, lang="ko")
+check("기간의 흐름: NVDA 최대 변동일 = 2025-01-27 · 3단계(전/당일/후)",
+      fl_nv["focus_day"] == "2025-01-27"
+      and [s["key"] for s in fl_nv["sections"]] == ["before", "on", "after"],
+      (fl_nv.get("focus_day"), [s["key"] for s in fl_nv.get("sections", [])]))
+check("기간의 흐름 요약에 전/당일/후/구간 전체 수익률 포함",
+      all(x in fl_nv["summary"] for x in ("+4.94%", "-16.97%", "+9.64%", "-4.47%")), fl_nv["summary"])
+_before_nv = " ".join(fl_nv["sections"][0]["lines"])
+_on_nv = " ".join(fl_nv["sections"][1]["lines"])
+_after_nv = " ".join(fl_nv["sections"][2]["lines"])
+check("기간의 흐름 전: 최대 변동일 전 가격 흐름 + 그 기간의 근거(E1 공시·E6 보도)",
+      "9거래일" in _before_nv and "+4.94%" in _before_nv and "E1" in _before_nv and "E6" in _before_nv,
+      _before_nv[:200])
+check("기간의 흐름 전: 휴장일 보도(E6 1/25)의 다음 거래일이 최대 변동일임을 사실로 표기",
+      "휴장일 — 다음 거래일이 최대 변동일" in _before_nv, _before_nv[-160:])
+check("기간의 흐름 당일: 등락·갭·거래량 배수·시장/업종·상대분해·당일 자료",
+      all(x in _on_nv for x in ("-16.97%", "-12.49%", "3.46배", "SOXX -7.84%",
+                                 "기업고유 -8.7pt", "51%", "E2", "E3")), _on_nv[:260])
+check("기간의 흐름 후: 다음 거래일 반등(+8.93%)·구간 마지막 날·미회복 사실",
+      "다음 거래일 2025-01-28" in _after_nv and "+8.93%" in _after_nv
+      and "+9.64%" in _after_nv and "회복하지 못했" in _after_nv, _after_nv[:260])
+check("기간의 흐름 후: 근거 없는 기간은 '기록된 공시·보도 없음'으로 정직하게 표기",
+      "최대 변동일 이후에는 수집된 공시·보도가 없습니다" in _after_nv)
+check("기간의 흐름 ja: 일본어 제목·문장(최대 변동일 전후/翌営業日/記録なし)",
+      any("最大変動日 (2025-01-27)" in s["heading"] for s in fl_nv_ja["sections"])
+      and "翌営業日 2025-01-28" in " ".join(fl_nv_ja["sections"][2]["lines"])
+      and "最大変動日以降は収集された開示・報道がありません" in " ".join(fl_nv_ja["sections"][2]["lines"]),
+      [s["heading"] for s in fl_nv_ja["sections"]])
+check("기간의 흐름 ja 에 한국어 제목이 남지 않음",
+      not any("최대 변동일 전" in l or "당일 상황" in l for s in fl_nv_ja["sections"] for l in s["lines"]))
+check("기간의 흐름 TSLA: 변동일 전 공시 T1·T2, 상승 후 유지(밑돌았던 날 0일)",
+      "T1" in " ".join(fl_ts["sections"][0]["lines"])
+      and "+21.92%" in " ".join(fl_ts["sections"][1]["lines"])
+      and "밑돌았던 날은 0일" in " ".join(fl_ts["sections"][2]["lines"]),
+      fl_ts["sections"][2]["lines"][-2:])
+check("기간의 흐름 AMD: 당일 수집 자료 없음 → 정직 표기, 전 기간 공시 D1·D2 나열",
+      "최대 변동일 당일에 수집된 공시·보도가 없습니다" in " ".join(fl_amd["sections"][1]["lines"])
+      and "D1" in " ".join(fl_amd["sections"][0]["lines"])
+      and "D2" in " ".join(fl_amd["sections"][0]["lines"]))
+check("기간의 흐름 타임라인: 거래일 수와 단계 구분",
+      len(fl_nv["timeline"]) == nv.stats["n_days"]
+      and sum(1 for r in fl_nv["timeline"] if r["phase"] == "on") == 1
+      and next(r for r in fl_nv["timeline"] if r["date"] == "2025-01-27")["ret"] == -16.97,
+      (len(fl_nv["timeline"]), nv.stats["n_days"]))
+check("앱 소스: 기간의 흐름·인과의 연결 포인트 표시 코드 존재",
+      "core.period_flow(a, lang=lang)" in app_src and "link_reason_label" in app_src
+      and 'card.get("link_reason")' in app_src)
+check("앱 소스: 케이스북 저장·탭 UI 제거(st.tabs·save_case 없음)",
+      "st.tabs(" not in app_src and "save_case" not in app_src
+      and "save_section" not in app_src and "tab_case" not in app_src)
 
 # ---------------------------------------------------------------- 12. 앱 기동
 if "--fast" not in sys.argv:
@@ -577,10 +690,23 @@ if "--fast" not in sys.argv:
         at.run()
         check("앱 가설 검증 동작", any("판정:" in m.value for m in at.markdown),
               [m.value[:40] for m in at.markdown][:3])
-        next(b for b in at.button if b.label == "이 구간을 케이스로 저장").click()
-        at.run()
-        check("앱에서 케이스 저장", any("저장했습니다" in s.value for s in at.success),
-              [s.value for s in at.success])
+        check("앱에 원인 카드 🔗 인과의 연결 포인트 표시",
+              any("🔗 인과의 연결 포인트" in m.value for m in at.markdown),
+              [m.value[:40] for m in at.markdown if "🔗" in m.value][:2])
+        check("앱에 기간의 흐름 섹션 표시",
+              any("기간의 흐름" in m.value for m in at.markdown),
+              [m.value[:40] for m in at.markdown][:5])
+        check("기간의 흐름에 전/당일/후 사실 표시(반등 +8.93% · 근거 없음 정직 표기)",
+              any("다음 거래일 2025-01-28" in m.value and "+8.93%" in m.value for m in at.markdown)
+              and any("최대 변동일 이후에는 수집된 공시·보도가 없습니다" in m.value for m in at.markdown),
+              [m.value[:70] for m in at.markdown if "2025-01-28" in m.value][:2])
+        check("케이스북 저장 버튼이 화면에 없음",
+              not any("케이스로 저장" in b.label for b in at.button)
+              and not any("저장했습니다" in s.value for s in at.success),
+              [b.label for b in at.button])
+        check("케이스북 탭이 없음(탭 자체 제거 · 설계·한계만 expander 로 남음)",
+              len(at.tabs) == 0 and any("설계·한계" in e.label for e in at.expander),
+              ([t.label for t in at.tabs], [e.label for e in at.expander]))
         at.selectbox(key="preset_sel").set_value("TSLA_2024-10")
         at.run()
         vals = [m.value for m in at.metric if m.label == "최대 변동일 (2024-10-24)"]
@@ -616,10 +742,18 @@ if "--fast" not in sys.argv:
         check("ja 사이드바 캡션이 일본어",
               any("過去の値動き" in c.value for c in at_ja.sidebar.caption),
               [c.value[:30] for c in at_ja.sidebar.caption][:3])
-        check("ja 탭 이름이 일본어",
-              any("ケースブック" in t.label for t in at_ja.tabs)
-              and any("設計・限界" in t.label for t in at_ja.tabs),
-              [t.label for t in at_ja.tabs])
+        check("ja 탭 UI 없음 · 設計・限界 expander のみ · ケースブック UI 없음",
+              len(at_ja.tabs) == 0
+              and any("設計・限界" in e.label for e in at_ja.expander)
+              and not any("ケースブック" in e.label for e in at_ja.expander)
+              and not any("ケース" in b.label for b in at_ja.button),
+              ([t.label for t in at_ja.tabs], [e.label for e in at_ja.expander],
+               [b.label for b in at_ja.button][:10]))
+        check("ja 기간의 흐름 섹션 · 🔗 因果のつながり 表示",
+              any("期間の流れ" in m.value for m in at_ja.markdown)
+              and any("🔗 因果のつながり" in m.value for m in at_ja.markdown)
+              and any("翌営業日 2025-01-28" in m.value for m in at_ja.markdown),
+              [m.value[:60] for m in at_ja.markdown if "期間の流れ" in m.value or "🔗" in m.value][:3])
         at_ja.text_area(key="hypo_text").set_value("中国の競合の影響で下がった")
         at_ja.run()
         next(b for b in at_ja.button if b.label == "仮説を検証").click()
@@ -660,9 +794,9 @@ if "--fast" not in sys.argv:
               [t.key for t in at_stale.text_input])
         stale_labels = {m.label: m.value for m in at_stale.metric}
         _today_s = _dt.date.today()
-        check("옛 라벨 → custom 기동 시 최근 1개월(~오늘) 창으로 정상 계산",
+        check("옛 라벨 → custom 기동 시 최근 3개월(~오늘) 창으로 정상 계산",
               len(at_stale.exception) == 0
-              and abs((at_stale.session_state["win0"] - (_today_s - _dt.timedelta(days=30))).days) <= 3
+              and abs((at_stale.session_state["win0"] - (_today_s - _dt.timedelta(days=90))).days) <= 3
               and 0 <= (_today_s - at_stale.session_state["win1"]).days <= 5
               and any(lbl.startswith("최대 변동일 (") for lbl in stale_labels),
               (at_stale.session_state.get("win0"), at_stale.session_state.get("win1"),
@@ -720,37 +854,61 @@ if "--fast" not in sys.argv:
         at_c.selectbox(key="preset_sel").set_value("custom")
         at_c.run()
         check("custom 전환 시 예외 0", len(at_c.exception) == 0, [e.value for e in at_c.exception])
-        check("custom 전환 시 창이 최근 1개월(~오늘)로 설정됨",
-              abs((at_c.session_state["win0"] - (today - _dt.timedelta(days=30))).days) <= 3
+        check("custom 전환 시 창이 최근 3개월(~오늘)로 설정됨",
+              abs((at_c.session_state["win0"] - (today - _dt.timedelta(days=90))).days) <= 3
               and 0 <= (today - at_c.session_state["win1"]).days <= 5
-              and (at_c.session_state["win1"] - at_c.session_state["win0"]).days >= 25,
+              and (at_c.session_state["win1"] - at_c.session_state["win0"]).days >= 85,
               (at_c.session_state.get("win0"), at_c.session_state.get("win1")))
         custom_btns = {b.label for b in at_c.button}
         check("대표 종목 버튼 9개(SPY 포함) 표시",
               {"SPY (S&P 500)", "NVDA", "AAPL", "TSLA", "MSFT", "AMD", "META", "GOOGL", "AMZN"}
               <= custom_btns, sorted(custom_btns))
-        check("빠른 기간 버튼 2개(한국어) 표시",
-              {"📅 최근 1개월 (~오늘)", "📅 최근 3개월 (~오늘)"} <= custom_btns, sorted(custom_btns))
-        next(b for b in at_c.button if b.label == "📅 최근 3개월 (~오늘)").click()
+        check("빠른 기간 버튼 5개(1/3/6개월·1/2년, 한국어) 표시",
+              {"📅 1개월", "📅 3개월", "📅 6개월", "📅 1년", "📅 2년"} <= custom_btns, sorted(custom_btns))
+        next(b for b in at_c.button if b.label == "📅 1개월").click()
+        at_c.run()
+        w0_1m, w1_1m = at_c.session_state["win0"], at_c.session_state["win1"]
+        check("1개월 버튼 → today-30 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
+              len(at_c.exception) == 0
+              and abs((w0_1m - (today - _dt.timedelta(days=30))).days) <= 4
+              and 0 <= (today - w1_1m).days <= 5
+              and (w1_1m - w0_1m).days >= 14,
+              (w0_1m, w1_1m, [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "📅 3개월").click()
         at_c.run()
         w0_3m, w1_3m = at_c.session_state["win0"], at_c.session_state["win1"]
-        check("최근 3개월 버튼 → today-90 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
-              len(at_c.exception) == 0
+        check("3개월 버튼 → today-90 근처 ~ 오늘(데이터 끝)로 즉시 반영, 예외 0",
+              len(at_c.exception) == 0 and w0_3m < w0_1m
               and abs((w0_3m - (today - _dt.timedelta(days=90))).days) <= 4
               and 0 <= (today - w1_3m).days <= 5
               and (w1_3m - w0_3m).days >= 75,
               (w0_3m, w1_3m, [e.value for e in at_c.exception]))
-        check("3개월 창에서도 분석 지표 생성",
-              any(m.label.startswith("최대 변동일 (") for m in at_c.metric),
+        check("3개월 창에서도 분석 지표·기간의 흐름 생성",
+              any(m.label.startswith("최대 변동일 (") for m in at_c.metric)
+              and any("기간의 흐름" in m.value for m in at_c.markdown),
               [m.label for m in at_c.metric])
-        next(b for b in at_c.button if b.label == "📅 최근 1개월 (~오늘)").click()
+        next(b for b in at_c.button if b.label == "📅 6개월").click()
         at_c.run()
-        w0_1m, w1_1m = at_c.session_state["win0"], at_c.session_state["win1"]
-        check("최근 1개월 버튼 → 창이 3개월보다 좁아짐(즉시 반영), 예외 0",
-              len(at_c.exception) == 0 and w0_1m > w0_3m
-              and abs((w0_1m - (today - _dt.timedelta(days=30))).days) <= 4
-              and (w1_1m - w0_1m).days >= 14,
-              (w0_1m, w1_1m, [e.value for e in at_c.exception]))
+        w0_6m = at_c.session_state["win0"]
+        check("6개월 버튼 → today-180 근처, 예외 0",
+              len(at_c.exception) == 0 and w0_6m < w0_3m
+              and abs((w0_6m - (today - _dt.timedelta(days=180))).days) <= 4,
+              (w0_6m, [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "📅 1년").click()
+        at_c.run()
+        w0_1y = at_c.session_state["win0"]
+        check("1년 버튼 → today-365 근처, 예외 0",
+              len(at_c.exception) == 0 and w0_1y < w0_6m
+              and abs((w0_1y - (today - _dt.timedelta(days=365))).days) <= 4,
+              (w0_1y, [e.value for e in at_c.exception]))
+        next(b for b in at_c.button if b.label == "📅 2년").click()
+        at_c.run()
+        w0_2y = at_c.session_state["win0"]
+        check("2년 버튼 → today-730 근처, 예외 0 · 분석 지표 생성",
+              len(at_c.exception) == 0 and w0_2y < w0_1y
+              and abs((w0_2y - (today - _dt.timedelta(days=730))).days) <= 4
+              and any(m.label.startswith("최대 변동일 (") for m in at_c.metric),
+              (w0_2y, [e.value for e in at_c.exception]))
         next(b for b in at_c.button if b.label == "TSLA").click()
         at_c.run()
         check("대표 종목 버튼 TSLA → ticker_custom='TSLA' 로 전환·예외 0",
@@ -795,19 +953,20 @@ if "--fast" not in sys.argv:
         at_ja_c.session_state["ticker_custom"] = "NVDA"
         at_ja_c.session_state["market_custom"] = "^IXIC"
         at_ja_c.session_state["sector_custom"] = ""
-        at_ja_c.session_state["win0"] = today - _dt.timedelta(days=30)
+        at_ja_c.session_state["win0"] = today - _dt.timedelta(days=90)
         at_ja_c.session_state["win1"] = today
         at_ja_c.run()
         ja_btns = {b.label for b in at_ja_c.button}
-        check("ja 빠른 기간·대표 종목 버튼 표시",
+        check("ja 빠른 기간 버튼 5개(1/3/6ヶ月·1/2年)·대표 종목 버튼 표시",
               len(at_ja_c.exception) == 0
-              and {"📅 直近1ヶ月（〜今日）", "📅 直近3ヶ月（〜今日）", "SPY (S&P 500)", "NVDA"} <= ja_btns,
+              and {"📅 1ヶ月", "📅 3ヶ月", "📅 6ヶ月", "📅 1年", "📅 2年",
+                   "SPY (S&P 500)", "NVDA"} <= ja_btns,
               (sorted(ja_btns)[:14], [e.value for e in at_ja_c.exception]))
-        next(b for b in at_ja_c.button if b.label == "📅 直近3ヶ月（〜今日）").click()
+        next(b for b in at_ja_c.button if b.label == "📅 6ヶ月").click()
         at_ja_c.run()
-        check("ja 直近3ヶ月 버튼 동작",
+        check("ja 6ヶ月 버튼 동작",
               len(at_ja_c.exception) == 0
-              and abs((at_ja_c.session_state["win0"] - (today - _dt.timedelta(days=90))).days) <= 4,
+              and abs((at_ja_c.session_state["win0"] - (today - _dt.timedelta(days=180))).days) <= 4,
               (at_ja_c.session_state.get("win0"), [e.value for e in at_ja_c.exception]))
     except Exception as exc:  # AppTest 미지원 환경
         print("SKIP AppTest:", type(exc).__name__, exc)

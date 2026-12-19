@@ -4,8 +4,8 @@
 
 화면 순서 = 생각 순서
   상단바(무엇을 보는 중인가) → 차트 + 근거 레일(당을 잡는다) → 상대분해 밴드(시장/업종/기업고유)
-  → High/Mid/Low 카드(결론의 강도) → 검증 패널(수집/인용/거부) → 내 가설 대조 → 문맥 Q&A
-  → 케이스북 저장 · 다시 열기
+  → 기간의 흐름(최대 변동일 전후 차트×근거) → High/Mid/Low 카드(결론의 강도 · 🔗 인과의 연결 포인트)
+  → 검증 패널(수집/인용/거부) → 내 가설 대조 → 문맥 Q&A → 설계·한계
 
 언어: 사이드바 맨 위에서 「한국어 / 日本語」를 고른다(기본 한국어).
   화면 문구뿐 아니라 판정 카드·가설 대조·Q&A·검증 경고까지 lang('ko'/'ja')에 따라 바뀐다.
@@ -23,7 +23,6 @@ from plotly.subplots import make_subplots
 import core
 import llm as llm_mod
 import sources
-import store
 
 st.set_page_config(page_title="Retrace — 근거로 읽는 値の理由 / 根拠で読む値動きの理由",
                    page_icon="📈", layout="wide")
@@ -42,7 +41,8 @@ QUICK_TICKERS = [
     ("GOOGL", "GOOGL"),
     ("AMZN", "AMZN"),
 ]
-QUICK_RANGE_DAYS = (30, 90)        # 최근 1개월(~오늘) / 최근 3개월(~오늘)
+QUICK_RANGE_DAYS = (("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365), ("2y", 730))  # 빠른 기간 설정
+DEFAULT_CUSTOM_DAYS = 90         # 직접 입력(custom) 전환 시 초기 구간 = 최근 3개월
 _URL_HEALTH: dict[str, str] = {}   # rerun 사이에 유지되는 링크 상태 캐시
 
 TIER_BADGE = {"high": "🔴 High", "mid": "🟠 Mid", "low": "⚪ Low"}
@@ -66,8 +66,16 @@ T: dict[str, dict[str, str]] = {
         "sector_input": "업종 프록시 ETF (비우면 자동)",
         "window_caption": "구간 직접 지정",
         "quick_range_caption": "빠른 기간 설정",
-        "quick_1m": "📅 최근 1개월 (~오늘)",
-        "quick_3m": "📅 최근 3개월 (~오늘)",
+        "quick_1m": "📅 1개월",
+        "quick_3m": "📅 3개월",
+        "quick_6m": "📅 6개월",
+        "quick_1y": "📅 1년",
+        "quick_2y": "📅 2년",
+        "quick_1m_help": "최근 30일 (~오늘)",
+        "quick_3m_help": "최근 90일 (~오늘)",
+        "quick_6m_help": "최근 180일 (~오늘)",
+        "quick_1y_help": "최근 365일 (~오늘)",
+        "quick_2y_help": "최근 730일 (~오늘)",
         "start_date": "시작",
         "end_date": "종료",
         "apply_window": "구간 적용",
@@ -121,6 +129,21 @@ T: dict[str, dict[str, str]] = {
         "no_link_calc": "(링크 없음 · 계산값)",
         "no_link": "(링크 없음)",
         "section_causes": "#### 원인 후보 — 인과 가능성 × 근거 유형",
+        "link_reason_label": "🔗 인과의 연결 포인트",
+        "flow_section": "#### 📅 기간의 흐름 — 최대 변동일 전후 차트×근거",
+        "flow_caption": "차트의 가격·거래량 사실과 그 날짜에 수집된 공시·보도만 시간순으로 맞춘 것입니다. 근거가 없는 날의 움직임은 '기록된 자료 없음'으로 표시하고, 인과를 단정하지 않습니다.",
+        "flow_timeline": "일별 타임라인 — 가격·거래량 사실 + 그날의 자료",
+        "flow_col_date": "날짜",
+        "flow_col_close": "종가",
+        "flow_col_ret": "등락률",
+        "flow_col_vol": "거래량 배수(20일 평균)",
+        "flow_col_gap": "시가 갭",
+        "flow_col_ev": "그날의 자료",
+        "flow_col_phase": "구간",
+        "phase_before": "변동일 전",
+        "phase_on": "최대 변동일",
+        "phase_after": "변동일 후",
+        "doc_title": "🧭 설계·한계",
         "abstain_warn": "**판정 보류** — {reason}",
         "tier_desc_high": "직접 촉매",
         "tier_desc_mid": "간접 요인",
@@ -171,31 +194,6 @@ T: dict[str, dict[str, str]] = {
         "qa_evidence_prefix": "근거: ",
         "qa_ai_note": "　(AI 문장)",
         "qa_rules_note": "　(규칙 문장)",
-        "save_section": "#### 📚 케이스북에 저장",
-        "tags_label": "태그",
-        "tag_earnings": "실적",
-        "tag_regulation": "규제",
-        "tag_macro": "매크로",
-        "tag_sector": "업종",
-        "tag_disclosure": "공시",
-        "tag_pending": "판단보류",
-        "notes_label": "메모",
-        "notes_placeholder": "한 줄 메모(선택)",
-        "save_button": "이 구간을 케이스로 저장",
-        "save_success": "케이스 #{cid} 로 저장했습니다. 아래 '케이스북' 탭에서 다시 열 수 있습니다.",
-        "tab_case": "📚 케이스북",
-        "tab_doc": "🧭 설계·한계",
-        "no_cases": "저장된 케이스가 없습니다. 위에서 '이 구간을 케이스로 저장'을 누르면 여기 쌓입니다.",
-        "case_select": "케이스 선택",
-        "case_saved": "저장 {at} · 태그 {tags} · {notes}",
-        "case_hypo": "**내 가설** {hypo} → **{verdict}**",
-        "undecided": "미판정",
-        "btn_reopen": "이 케이스 다시 열기",
-        "btn_export": "JSON 내보내기",
-        "btn_recollect": "근거 재수집 → 차이 보기",
-        "diff_new": "저장 시점에는 없던 근거 {n}건이 지금 있습니다 (나중에 색인된 보도·정정 공시 등):",
-        "diff_none": "저장 시점과 비교해 새로 추가된 근거는 없습니다.",
-        "recollect_error": "재수집 실패: {exc}",
     },
     "ja": {
         "sidebar_tagline": "過去の値動きを、その期間に実際にあった根拠から読み解く",
@@ -214,8 +212,16 @@ T: dict[str, dict[str, str]] = {
         "sector_input": "業種プロキシETF（空なら自動）",
         "window_caption": "期間を直接指定",
         "quick_range_caption": "クイック期間設定",
-        "quick_1m": "📅 直近1ヶ月（〜今日）",
-        "quick_3m": "📅 直近3ヶ月（〜今日）",
+        "quick_1m": "📅 1ヶ月",
+        "quick_3m": "📅 3ヶ月",
+        "quick_6m": "📅 6ヶ月",
+        "quick_1y": "📅 1年",
+        "quick_2y": "📅 2年",
+        "quick_1m_help": "直近30日（〜今日）",
+        "quick_3m_help": "直近90日（〜今日）",
+        "quick_6m_help": "直近180日（〜今日）",
+        "quick_1y_help": "直近365日（〜今日）",
+        "quick_2y_help": "直近730日（〜今日）",
         "start_date": "開始",
         "end_date": "終了",
         "apply_window": "期間を適用",
@@ -269,6 +275,21 @@ T: dict[str, dict[str, str]] = {
         "no_link_calc": "（リンクなし・計算値）",
         "no_link": "（リンクなし）",
         "section_causes": "#### 原因候補 — 因果の可能性 × 根拠の種類",
+        "link_reason_label": "🔗 因果のつながり",
+        "flow_section": "#### 📅 期間の流れ — 最大変動日の前後のチャート×根拠",
+        "flow_caption": "チャート上の価格・出来高の事実と、その日付に収集された開示・報道だけを時系列で合わせたものです。根拠のない日の動きは「記録された資料なし」と表示し、因果を断定しません。",
+        "flow_timeline": "日別タイムライン — 価格・出来高の事実 + その日の資料",
+        "flow_col_date": "日付",
+        "flow_col_close": "終値",
+        "flow_col_ret": "騰落率",
+        "flow_col_vol": "出来高倍率（20日平均）",
+        "flow_col_gap": "寄り付きギャップ",
+        "flow_col_ev": "その日の資料",
+        "flow_col_phase": "区分",
+        "phase_before": "変動日前",
+        "phase_on": "最大変動日",
+        "phase_after": "変動日後",
+        "doc_title": "🧭 設計・限界",
         "abstain_warn": "**判定保留** — {reason}",
         "tier_desc_high": "直接の触媒",
         "tier_desc_mid": "間接要因",
@@ -319,31 +340,6 @@ T: dict[str, dict[str, str]] = {
         "qa_evidence_prefix": "根拠: ",
         "qa_ai_note": "　（AIの文章）",
         "qa_rules_note": "　（ルール文）",
-        "save_section": "#### 📚 ケースブックに保存",
-        "tags_label": "タグ",
-        "tag_earnings": "決算",
-        "tag_regulation": "規制",
-        "tag_macro": "マクロ",
-        "tag_sector": "業種",
-        "tag_disclosure": "開示",
-        "tag_pending": "判定保留",
-        "notes_label": "メモ",
-        "notes_placeholder": "一言メモ（任意）",
-        "save_button": "この期間をケースとして保存",
-        "save_success": "ケース #{cid} として保存しました。下の「ケースブック」タブから開き直せます。",
-        "tab_case": "📚 ケースブック",
-        "tab_doc": "🧭 設計・限界",
-        "no_cases": "保存されたケースはありません。上の「この期間をケースとして保存」を押すとここに積み上がります。",
-        "case_select": "ケースを選択",
-        "case_saved": "保存 {at} · タグ {tags} · {notes}",
-        "case_hypo": "**自分の仮説** {hypo} → **{verdict}**",
-        "undecided": "未判定",
-        "btn_reopen": "このケースを開き直す",
-        "btn_export": "JSONをエクスポート",
-        "btn_recollect": "根拠を再収集 → 差分を見る",
-        "diff_new": "保存時点にはなかった根拠が {n}件あります（後から索引された報道・訂正開示など）:",
-        "diff_none": "保存時点と比べて新たに追加された根拠はありません。",
-        "recollect_error": "再収集に失敗しました: {exc}",
     },
 }
 
@@ -387,6 +383,9 @@ DOC_TEXT = {
 
 **하지 않는 것** — 예측, 매매 추천, 목표주가, 인과의 증명, 분足·실시간, 유료 뉴스 재배포.
 
+**추가 표시** — ① 원인 카드의 🔗 인과의 연결 포인트(근거 → 값변동 경로를 1~2문장으로): 근거에 없는 수치·구간 밖 날짜는 검증에서 표시를 거릅니다.
+② 📅 기간의 흐름(최대 변동일 전 → 당일 → 후): 가격·거래량·상대분해 계산값과 그날의 공시·보도만 시간순으로 맞춘 시계열이며, 근거가 없는 날은 '기록된 자료 없음'으로 표시합니다.
+
 **한계** — 일봉만 사용. 보도는 GDELT 기준이라網羅가 아니고 한국어·일본어는 얇습니다. 공시 본문 이해는 얕습니다.
 상장 직후·저유동성 종목은 분해가 불안정합니다. **모르면 '없음' 또는 '보류'라고 씁니다.**
 
@@ -409,6 +408,9 @@ GDELT DOC 2.0(보도, 5초당 1회 제한 → 재시도·캐시). LLM 은 Gemini
 照会範囲・件数・失敗理由は Search Log にそのまま残ります。
 
 **やらないこと** — 予測、売買推奨、目標株価、因果の証明、分足・リアルタイム、有料ニュースの再配布。
+
+**追加表示** — ① 原因カードの 🔗 因果のつながり（根拠 → 値動きの経路を1〜2文で）：根拠にない数値・期間外の日付は検証で表示を止めます。
+② 📅 期間の流れ（最大変動日の前 → 当日 → 後）：価格・出来高・相対分解の計算値とその日の開示・報道だけを時系列で合わせたもので、根拠のない日は「記録された資料なし」と表示します。
 
 **限界** — 日足のみ使用。報道は GDELT 基準で網羅ではなく、韓国語・日本語は薄いです。開示本文の理解は浅いです。
 上場直後・低流動性の銘柄は分解が不安定です。**わからなければ「なし」または「保留」と書きます。**
@@ -513,13 +515,11 @@ def init_state() -> None:
         if p:
             ss["win0"] = dt.date.fromisoformat(p["start"])
             ss["win1"] = dt.date.fromisoformat(p["end"])
-    # 프리셋 → 직접 입력(custom) 전환 시: 최근 1개월(~오늘)을 초기 구간으로 잡는다.
-    # 단, 이미 custom 으로 복원된 세션(_preset_synced == "custom")이나
-    # _pending 으로 날짜를 명시한 경우(케이스 다시 열기 등)는 사용자 설정을 덮어쓰지 않는다.
+    # 프리셋 → 직접 입력(custom) 전환 시: 최근 3개월(~오늘)을 초기 구간으로 잡는다.
     if ss.get("_preset_synced") != ss["preset_sel"] and ss["preset_sel"] == "custom":
         if not (pending and ("win0" in pending or "win1" in pending)):
             _today = dt.date.today()
-            ss["win0"] = _today - dt.timedelta(days=30)
+            ss["win0"] = _today - dt.timedelta(days=DEFAULT_CUSTOM_DAYS)
             ss["win1"] = _today
     if ss.get("_preset_synced") != ss["preset_sel"] and ss["preset_sel"] != "custom":
         p = core.PRESETS.get(ss["preset_sel"])
@@ -589,22 +589,19 @@ with st.sidebar:
                     st.rerun()
         market = st.text_input(tr(lang, "market_input"), key="market_custom")
         sector = st.text_input(tr(lang, "sector_input"), key="sector_custom")
-        # 「최근 1개월 / 3개월 (~오늘)」 원클릭 기간 설정 (폼 밖의 버튼: form 안에서는 버튼이 rerun 을 못 일으킨다)
+        # 「최근 1/3/6개월 · 1/2년 (~오늘)」 원클릭 기간 설정 (5개를 한 줄에 컴팩트하게)
         st.caption(tr(lang, "quick_range_caption"))
         _today = dt.date.today()
-        rc1, rc2 = st.columns(2)
-        if rc1.button(tr(lang, "quick_1m"), key="quick_range_1m", width="stretch"):
-            SS["_pending"] = {"win0": _today - dt.timedelta(days=QUICK_RANGE_DAYS[0]), "win1": _today}
-            SS.pop("slider_win", None)
-            SS.pop("form_d0", None)
-            SS.pop("form_d1", None)
-            st.rerun()
-        if rc2.button(tr(lang, "quick_3m"), key="quick_range_3m", width="stretch"):
-            SS["_pending"] = {"win0": _today - dt.timedelta(days=QUICK_RANGE_DAYS[1]), "win1": _today}
-            SS.pop("slider_win", None)
-            SS.pop("form_d0", None)
-            SS.pop("form_d1", None)
-            st.rerun()
+        _rcols = st.columns(len(QUICK_RANGE_DAYS), gap="small")
+        for _ri, (_rk, _rdays) in enumerate(QUICK_RANGE_DAYS):
+            with _rcols[_ri]:
+                if st.button(tr(lang, f"quick_{_rk}"), key=f"quick_range_{_rk}", width="stretch",
+                             help=tr(lang, f"quick_{_rk}_help")):
+                    SS["_pending"] = {"win0": _today - dt.timedelta(days=_rdays), "win1": _today}
+                    SS.pop("slider_win", None)
+                    SS.pop("form_d0", None)
+                    SS.pop("form_d1", None)
+                    st.rerun()
         with st.form("window_form"):
             st.caption(tr(lang, "window_caption"))
             d0 = st.date_input(tr(lang, "start_date"), value=SS["win0"], key="form_d0")
@@ -821,6 +818,34 @@ if a.abstain and a.abstain.get("kind") == "market_explains":
     ab_text = (a.abstain.get("text_ja") or a.abstain["text"]) if lang == "ja" else a.abstain["text"]
     st.info(f"🧭 {ab_text}")
 
+# ---------------------------------------------------------------- 기간의 흐름 (최대 변동일 전후 차트×근거)
+flow = core.period_flow(a, lang=lang)
+if flow.get("sections"):
+    st.divider()
+    st.markdown(tr(lang, "flow_section"))
+    st.caption(tr(lang, "flow_caption"))
+    with st.container(border=True):
+        st.markdown(f"**{flow['summary']}**")
+        for sec in flow["sections"]:
+            st.markdown(f"**{sec['heading']}**")
+            for line in sec["lines"]:
+                st.markdown(line)
+    if flow.get("timeline"):
+        with st.expander(tr(lang, "flow_timeline"), expanded=False):
+            phase_key = {"before": "phase_before", "on": "phase_on", "after": "phase_after"}
+            rows = []
+            for row in flow["timeline"]:
+                rows.append({
+                    tr(lang, "flow_col_date"): row["date"],
+                    tr(lang, "flow_col_phase"): tr(lang, phase_key.get(row["phase"], "phase_before")),
+                    tr(lang, "flow_col_close"): row["close"],
+                    tr(lang, "flow_col_ret"): row["ret"],
+                    tr(lang, "flow_col_vol"): row["vol_ratio"],
+                    tr(lang, "flow_col_gap"): row["gap"],
+                    tr(lang, "flow_col_ev"): ", ".join(row["evidence_ids"]) or "—",
+                })
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
 # 근거 사실 스트립 — 라벨 3종 중 '근거 사실'을 LLM 없이도 항상 보이게 한다
 facts = core.fact_cards(a, lang=lang)
 if facts:
@@ -864,6 +889,8 @@ for col, tier in zip(cols, ("high", "mid", "low")):
                     f"{TYPE_BADGE[lang][card['type']]}　{lab_badge}</span>",
                     unsafe_allow_html=True)
                 st.markdown(card["claim"])
+                if card.get("link_reason"):
+                    st.markdown(f"> {tr(lang, 'link_reason_label')}  \n> {card['link_reason']}")
                 if card.get("caveat"):
                     st.caption(f"⚠ {card['caveat']}")
                 for eid in card["evidence_ids"]:
@@ -1010,89 +1037,7 @@ for item in SS["qa_history"][:6]:
         for w in item.get("warnings") or []:
             st.caption(tr(lang, "verify_warn", w=w))
 
-# ---------------------------------------------------------------- 저장
+# ---------------------------------------------------------------- 설계·한계
 st.divider()
-st.markdown(tr(lang, "save_section"))
-sc1, sc2 = st.columns([1, 2])
-tag_keys = ["earnings", "regulation", "macro", "sector", "disclosure", "pending"]
-tag_options = [tr(lang, f"tag_{k}") for k in tag_keys]
-tags_default = ([tr(lang, "tag_disclosure")] if a.disclosure_state == core.DISCLOSURE_CONFIRMED else []) + \
-               ([tr(lang, "tag_pending")] if a.abstain else [])
-with sc1:
-    tags = st.multiselect(tr(lang, "tags_label"), tag_options, default=tags_default)
-with sc2:
-    notes = st.text_input(tr(lang, "notes_label"), placeholder=tr(lang, "notes_placeholder"))
-if st.button(tr(lang, "save_button")):
-    cid = store.save_case({
-        "ticker": a.ticker, "company": a.company, "start": a.start, "end": a.end,
-        "focus_day": a.focus_day, "stats": a.stats, "decomp": a.decomp,
-        "answer": res["answer"], "evidence": a.items,
-        "hypothesis": hypo, "hypothesis_result": hr or {},
-        "verdict": (hr or {}).get("verdict", ""),
-        "tags": tags, "notes": notes, "manifest": res["manifest"],
-    })
-    st.success(tr(lang, "save_success", cid=cid))
-
-# ---------------------------------------------------------------- 탭
-tab_case, tab_doc = st.tabs([tr(lang, "tab_case"), tr(lang, "tab_doc")])
-
-with tab_case:
-    cases = store.list_cases()
-    if not cases:
-        st.info(tr(lang, "no_cases"))
-    else:
-        labels = {c["id"]: (f"#{c['id']} · {c['ticker']} · {c['start']}~{c['end']} · "
-                            f"{core.verdict_label(c['verdict'], lang) or '—'}")
-                  for c in cases}
-        pick = st.selectbox(tr(lang, "case_select"), list(labels), format_func=lambda i: labels[i])
-        c = store.get_case(pick)
-        if c:
-            m1, m2, m3 = st.columns(3)
-            m1.metric(tr(lang, "metric_bigret",
-                          big_day=(c.get("focus_day") or (c.get("stats") or {}).get("big_day") or "—")),
-                      f"{(c['stats'] or {}).get('big_ret', 0):+.2f}%")
-            m2.metric(tr(lang, "metric_spec"), f"{((c['decomp'] or {}).get('day') or {}).get('specific', 0):+.1f}pt")
-            disc_state = (c["manifest"] or {}).get("disclosure_state", "—")
-            m3.metric(tr(lang, "metric_disc"), core.disclosure_label(disc_state, lang))
-            st.caption(tr(lang, "case_saved", at=c["created_at"],
-                          tags=", ".join(c["tags"]) or tr(lang, "none"), notes=c["notes"]))
-            if c.get("hypothesis"):
-                st.markdown(tr(lang, "case_hypo", hypo=c["hypothesis"],
-                               verdict=core.verdict_label(c["verdict"], lang) or tr(lang, "undecided")))
-            for tier in ("high", "mid", "low"):
-                for card in c["answer"].get(tier, []):
-                    st.markdown(f"- {TIER_BADGE[tier]} {card['claim']}")
-            b1, b2, b3 = st.columns(3)
-            if b1.button(tr(lang, "btn_reopen")):
-                SS["_pending"] = {
-                    "preset_sel": "custom", "ticker_custom": c["ticker"],
-                    "market_custom": (c["manifest"] or {}).get("market", "^IXIC"),
-                    "sector_custom": (c["manifest"] or {}).get("sector") or "",
-                    "win0": dt.date.fromisoformat(c["start"]),
-                    "win1": dt.date.fromisoformat(c["end"]),
-                    "slider_win": (dt.date.fromisoformat(c["start"]), dt.date.fromisoformat(c["end"])),
-                    "hypo_text": c.get("hypothesis") or "",
-                }
-                st.rerun()
-            b2.download_button(tr(lang, "btn_export"), data=store.export_case(pick),
-                               file_name=f"retrace_case_{pick}.json", mime="application/json")
-            if b3.button(tr(lang, "btn_recollect")):
-                mf = c["manifest"] or {}
-                try:
-                    fresh = core.build_analysis(c["ticker"], c["start"], c["end"],
-                                                market=mf.get("market", "^IXIC"),
-                                                sector=mf.get("sector"),
-                                                allow_network=True)
-                    diff = store.diff_evidence(pick, fresh.items)
-                    if diff["new"]:
-                        st.warning(tr(lang, "diff_new", n=len(diff["new"])))
-                        for e in diff["new"][:8]:
-                            st.markdown(f"- {e['date']} · {core.type_label(e['type'], lang)} · "
-                                        f"{core.ev_field(e, 'title', lang)}")
-                    else:
-                        st.success(tr(lang, "diff_none"))
-                except Exception as exc:
-                    st.error(tr(lang, "recollect_error", exc=exc))
-
-with tab_doc:
+with st.expander(tr(lang, "doc_title"), expanded=False):
     st.markdown(DOC_TEXT[lang])
